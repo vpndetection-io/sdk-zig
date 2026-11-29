@@ -87,6 +87,13 @@ pub const Fixture = struct {
     pub fn fields(self: Fixture) usize {
         return self.served.value.object.count();
     }
+
+    /// Whether this is a free key's answer past its organization's full answers
+    /// for the day: `trial_expired` true, the basics, and no `is_vpn`.
+    pub fn basics(self: Fixture) bool {
+        const marker = self.served.value.object.get("trial_expired") orelse return false;
+        return marker == .bool and marker.bool;
+    }
 };
 
 /// Looks `probe` up on one tier and checks, BEFORE anything is compared, that
@@ -121,9 +128,16 @@ pub fn assertShape(fixture: Fixture) !void {
     try std.testing.expectEqualStrings(probe, answer.ip);
     try std.testing.expect(!fixture.lookup.is_bogon);
 
-    // On every plan, and so a plain bool rather than an optional.
-    try std.testing.expect(fixture.has("is_vpn"));
-    try std.testing.expectEqual(fixture.served.value.object.get("is_vpn").?.bool, answer.is_vpn);
+    // A plain bool rather than an optional: served on every answer but a free
+    // key's past its organization's full answers for the day, whose
+    // `trial_expired` says so, and which then reads false.
+    if (fixture.basics()) {
+        try std.testing.expect(!fixture.has("is_vpn"));
+        try std.testing.expect(!answer.is_vpn);
+    } else {
+        try std.testing.expect(fixture.has("is_vpn"));
+        try std.testing.expectEqual(fixture.served.value.object.get("is_vpn").?.bool, answer.is_vpn);
+    }
 
     try assertVpn(answer.vpn);
     inline for (.{ "hosting", "relay", "tor", "cdn" }) |name| {
@@ -135,9 +149,9 @@ pub fn assertShape(fixture: Fixture) !void {
     inline for (.{ "carrier", "satellite", "ssh", "smtp", "dns_resolver", "bittorrent", "bot" }) |name| {
         try assertEveryKey(name, @field(answer, name), @field(answer, "is_" ++ name));
     }
-    // `is_bot` and the AS's `type` are a paid plan's: an Unlimited answer may
-    // carry them while the API still serves them, or leave them out, and
-    // either way a served one reads as served.
+    // `is_bot` and the AS's `type` are a paid plan's: a free answer may carry
+    // them while the API still serves them, or leave them out, and either way a
+    // served one reads as served.
     try assertPaidMembers(fixture);
     if (answer.web) |rows| {
         // A row is typed whole, so one missing a documented key fails to parse.
@@ -250,6 +264,17 @@ fn isEmpty(value: anytype) bool {
         }
     }
     return true;
+}
+
+/// Whether `field` is a member `Answer` holds as a plain value, as `is_vpn`: the
+/// wire may leave it out, and the answer then reads the type's empty value.
+pub fn heldPlain(field: []const u8) bool {
+    inline for (std.meta.fields(Answer)) |member| {
+        if (std.mem.eql(u8, member.name, field)) {
+            return @typeInfo(member.type) == .bool;
+        }
+    }
+    return false;
 }
 
 /// Whether the client holds a value for the WIRE name `field`, and whether that

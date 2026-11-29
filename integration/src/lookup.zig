@@ -3,8 +3,9 @@
 //! Nothing here pins a field COUNT. The tiers are asserted as a RELATION, each
 //! one serving a superset of the tier below it, so a pricing change stays a
 //! pricing change instead of arriving as a red SDK build. What a served answer
-//! must satisfy on every tier: `ip` and `is_vpn` always; a present flag is a
-//! real boolean; a field a higher tier serves is ABSENT on a lower one rather
+//! must satisfy on every tier: `ip` always, and `is_vpn` unless a free key's
+//! answer is past its organization's full answers for the day, which says so
+//! with `trial_expired`; a present flag is a real boolean; a field a higher tier serves is ABSENT on a lower one rather
 //! than false; a populated detail object carries its documented keys; an empty
 //! one means its flag is false.
 
@@ -55,6 +56,9 @@ test "each tier serves a superset of the tier below" {
         if (below) |lower| {
             for (lower.served.value.object.keys()) |field| {
                 if (!fixture.has(field)) {
+                    // The basics a free key answers past the day's full answers
+                    // leave `is_vpn` out, which every other rung serves.
+                    if (std.mem.eql(u8, field, "is_vpn") and fixture.basics()) continue;
                     std.debug.print("{t} drops {s}, which {t} serves\n", .{ tier, field, lower.rung.tier });
                     return error.TestExpectedEqual;
                 }
@@ -69,7 +73,7 @@ test "each tier serves a superset of the tier below" {
                 return error.TestExpectedEqual;
             }
         }
-        if (tier == .trial) {
+        if (tier == .free) {
             fixture.deinit();
             continue;
         }
@@ -86,26 +90,31 @@ fn tierFields(fixture: staging.Fixture) usize {
     return fixture.fields() - @intFromBool(fixture.has("trial_expired"));
 }
 
-test "a free-plan key's answer is a paid one or Unlimited's, and says which" {
-    try Tier.trial.require();
+test "a free-plan key's answer has every field or the basics, and says which" {
+    try Tier.free.require();
     const gpa = std.testing.allocator;
-    var fixture = try staging.answerFor(gpa, .trial);
+    var fixture = try staging.answerFor(gpa, .free);
     defer fixture.deinit();
 
     const expired = switch (fixture.served.value.object.get("trial_expired") orelse return error.TestExpectedEqual) {
         .bool => |value| value,
         else => return error.TestExpectedEqual,
     };
-    // The organization's trial of every field is answered in full, and the
-    // lookups past it as Unlimited's: which half a run sees depends on how much
-    // of the trial the other runs have used.
+    // The organization's first lookups each UTC day are answered with every
+    // field, and the lookups past them with the basics, which leave out
+    // `is_vpn`: which half a run sees depends on how many lookups the other
+    // runs have made that day.
     try std.testing.expectEqual(!expired, fixture.has("is_hosting"));
+    try std.testing.expectEqual(!expired, fixture.has("is_vpn"));
+    if (expired) {
+        try std.testing.expect(!fixture.lookup.value.is_vpn);
+    }
 }
 
 test "a free-plan key's batch of two is refused as a bad request, once" {
-    try Tier.trial.require();
+    try Tier.free.require();
     const gpa = std.testing.allocator;
-    const rung = try staging.Rung.start(gpa, .trial, .{ .cache = null });
+    const rung = try staging.Rung.start(gpa, .free, .{ .cache = null });
     defer rung.deinit();
 
     var batch = try rung.client.lookupBatch(&.{ staging.probe, "8.8.8.8" }, .{});
@@ -126,9 +135,9 @@ test "a free-plan key's batch of two is refused as a bad request, once" {
 }
 
 test "a free-plan key's batch of one is answered" {
-    try Tier.trial.require();
+    try Tier.free.require();
     const gpa = std.testing.allocator;
-    const rung = try staging.Rung.start(gpa, .trial, .{ .cache = null });
+    const rung = try staging.Rung.start(gpa, .free, .{ .cache = null });
     defer rung.deinit();
 
     var batch = try rung.client.lookupBatch(&.{staging.probe}, .{});
@@ -180,6 +189,12 @@ test "a field a higher tier serves is absent on a lower one, never false" {
                 if (lower.has(field)) {
                     continue;
                 }
+                // A plain member the lower answer left out reads false: it is
+                // the library's empty value for it, and `raw` has it absent.
+                if (staging.heldPlain(field)) {
+                    try std.testing.expect(!lower.lookup.value.is_vpn);
+                    continue;
+                }
                 const held = staging.modelled(lower.lookup.value, field);
                 if (held.known and held.present) {
                     std.debug.print("{s} is not in the {t} plan, so the result must not read as a value\n", .{
@@ -208,8 +223,8 @@ test "a bogon is answered without touching the network" {
     try std.testing.expectEqual(0, rung.proxy.seen().len);
 
     // Computed rather than served, so it carries every field whatever the plan.
-    // `ip` and `is_vpn` are on every plan and so are not optionals at all,
-    // which is why the loop only has anything to say about the other fifteen.
+    // `ip` and `is_vpn` are plain values rather than optionals, which is why the
+    // loop only has anything to say about the other fifteen.
     // `trial_expired`, `cap_reached` and `user_agent` are the exceptions the
     // other way: the first two mark a free-plan key's and a paid key's served
     // answers, the third answers a user agent sent with a served lookup, and a

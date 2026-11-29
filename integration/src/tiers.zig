@@ -18,17 +18,17 @@ const std = @import("std");
 /// is what a client actually has to keep.
 pub const Tier = enum {
     unauth,
-    trial,
+    free,
     starter,
     scale,
     max,
 
-    pub const ladder = [_]Tier{ .unauth, .trial, .starter, .scale, .max };
+    pub const ladder = [_]Tier{ .unauth, .free, .starter, .scale, .max };
 
     pub fn secret(self: Tier) ?[]const u8 {
         return switch (self) {
             .unauth => null,
-            .trial => "VPNDETECTION_STAGING_KEY_FREE",
+            .free => "VPNDETECTION_STAGING_KEY_FREE",
             .starter => "VPNDETECTION_STAGING_KEY_STARTER",
             .scale => "VPNDETECTION_STAGING_KEY_SCALE",
             .max => "VPNDETECTION_STAGING_KEY_MAX",
@@ -38,13 +38,13 @@ pub const Tier = enum {
     /// What this rung promises against whichever observable rung sits below it.
     /// The first paid tier serves strictly more than no key; every paid plan
     /// answers the same fields, so a higher paid tier only keeps what the one
-    /// under it serves. The trial rung's key is on the free plan: its answer is a
-    /// paid one while its organization's trial of every field lasts, and
-    /// Unlimited's after, so it promises nothing and is never the rung a later
+    /// under it serves. The free rung's key is on the free plan: its answer has
+    /// every field while its organization's full answers for the UTC day last,
+    /// and the basics after, so it promises nothing and is never the rung a later
     /// one is compared against.
     pub fn widens(self: Tier) bool {
         return switch (self) {
-            .unauth, .trial, .scale, .max => false,
+            .unauth, .free, .scale, .max => false,
             .starter => true,
         };
     }
