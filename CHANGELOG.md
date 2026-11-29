@@ -2,6 +2,18 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 4.21.0 - 2026-11-29
+
+### Features
+
+- Read an answer without is_vpn, as a free key past the day's full answers gets ([`045798b`](https://github.com/vpndetection-io/sdk-zig/commit/045798b4371997136fec0cebb59f239632920a0e))
+
+### Fixes
+
+- Name the free plan and its day's full answers as the API does ([`d6a93ad`](https://github.com/vpndetection-io/sdk-zig/commit/d6a93adf2d471247fbce08e5ec65bc3a375f28a9))
+- Say what can end a spent trial's cached answer ([`1929d39`](https://github.com/vpndetection-io/sdk-zig/commit/1929d39b87e9114c46c67971938ed74babde0fe5))
+- Re-pin the spec to 2026.11.27, and drop the renewed trial from a comment ([`44718ba`](https://github.com/vpndetection-io/sdk-zig/commit/44718baffd115af129b305f69d248ad03e9e6223))
+
 ## 4.20.0 - 2026-11-27
 
 ### Fixes
