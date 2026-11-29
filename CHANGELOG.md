@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.0.0 - 2026-11-29
+
+### Breaking changes
+
+- Raise quota_exceeded for a capped answer, drop trial_expired, and make is_vpn and the AS's type optional ([`2868b41`](https://github.com/vpndetection-io/sdk-zig/commit/2868b415cb61bc70f7837887e68f63d9c5077aa6))
+- Drop vpn.method ([`bfe97a6`](https://github.com/vpndetection-io/sdk-zig/commit/bfe97a66dda78245c0349f89f3e2695fbfae1b19))
+
 ## 4.21.0 - 2026-11-29
 
 ### Features
