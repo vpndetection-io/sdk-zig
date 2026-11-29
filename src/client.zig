@@ -27,8 +27,9 @@ const batch_max: usize = 1000;
 pub const CacheOptions = struct {
     /// Maximum number of addresses held.
     max_entries: usize = 10_000,
-    /// How long an answer stays fresh. An answer marked `trial_expired` or
-    /// `cap_reached` stays a minute at most.
+    /// How long an answer stays fresh. An answer marked `cap_reached` stays a
+    /// minute at most, and each lookup of it in that time raises
+    /// `error.QuotaExceeded` again.
     ttl: Io.Duration = .fromSeconds(60 * 60),
 };
 
@@ -66,7 +67,9 @@ pub const CallOptions = struct {
     timeout: ?Io.Duration = null,
     /// Filled in with the status, the wait and the API's own explanation when
     /// the call fails. A Zig error carries no payload, so this is how the
-    /// detail behind one is reached.
+    /// detail behind one is reached, and how a capped answer is: after
+    /// `error.QuotaExceeded` with status 200, `diagnostics.result` is the
+    /// answer, which the diagnostics own (`deinit` them to free it).
     diagnostics: ?*Diagnostics = null,
     /// One build of a dataset, by the name a `database.updated` webhook gives
     /// it, so the file is the one whose `sha256` the webhook carries. Read by
@@ -212,14 +215,19 @@ pub const Client = struct {
     ///
     /// A bogon is answered locally and never reaches the network. Everything
     /// else is served, then cached for this client.
+    ///
+    /// An answer with `cap_reached` true fails with `error.QuotaExceeded`, from
+    /// the cache as from the wire; use `lookupWith` to keep the answer.
     pub fn lookup(self: *Client, ip: []const u8) CallError!Lookup {
         return self.lookupWith(ip, .{});
     }
 
     /// `lookup`, with this call's own retry budget and timeout, and somewhere to
-    /// put the detail behind a failure.
+    /// put the detail behind a failure: the capped answer behind a
+    /// `error.QuotaExceeded` of status 200 is `diagnostics.result`.
     pub fn lookupWith(self: *Client, ip: []const u8, options: CallOptions) CallError!Lookup {
         var scratch: Diagnostics = .{};
+        defer scratch.deinit();
         const diag = options.diagnostics orelse &scratch;
         diag.reset();
 
@@ -245,13 +253,13 @@ pub const Client = struct {
             switch (try cache.claim(self.io, key, self.gpa)) {
                 .hit => |cached| {
                     defer self.gpa.free(cached);
-                    return self.parse(cached, diag);
+                    return self.read(cached, diag);
                 },
                 .lead => |flight| return self.serve(carried, key, options, timeout, diag, flight),
                 .wait => |flight| switch (try self.waitFor(cache, flight, diag)) {
                     .served => |body| {
                         defer self.gpa.free(body);
-                        return self.parse(body, diag);
+                        return self.read(body, diag);
                     },
                     .failed => |failure| {
                         diag.* = failure.diagnostics;
@@ -285,10 +293,12 @@ pub const Client = struct {
             }
             return err;
         };
+        // Cached before it is judged: a capped answer is held for its minute and
+        // raises again from there.
         if (flight) |led| {
             self.cache.?.land(self.io, key, led, .{ .served = result.raw });
         }
-        return result;
+        return self.refuseCapped(result, diag);
     }
 
     fn ask(
@@ -346,9 +356,11 @@ pub const Client = struct {
     }
 
     /// `myIp`, with this call's own retry budget and timeout, and somewhere to
-    /// put the detail behind a failure.
+    /// put the detail behind a failure. A capped answer fails with
+    /// `error.QuotaExceeded` as a lookup's does.
     pub fn myIpWith(self: *Client, options: CallOptions) CallError!Lookup {
         var scratch: Diagnostics = .{};
+        defer scratch.deinit();
         const diag = options.diagnostics orelse &scratch;
         diag.reset();
 
@@ -360,7 +372,8 @@ pub const Client = struct {
             .timeout = options.timeout orelse self.timeout,
             .diag = diag,
         };
-        return http.retrying(Lookup, self.io, options.retries orelse self.retries, diag, null, attempt, LookupAttempt.run);
+        const answer = try http.retrying(Lookup, self.io, options.retries orelse self.retries, diag, null, attempt, LookupAttempt.run);
+        return self.refuseCapped(answer, diag);
     }
 
     /// What this client's key is entitled to, and how much of it has been used.
@@ -417,6 +430,10 @@ pub const Client = struct {
     /// request of two or more fails with `Unauthorized`, and a free-plan
     /// key's request of two or more with `BadRequest` (HTTP 402). A request
     /// of one address is answered as its lookup would be.
+    ///
+    /// An entry answered with `cap_reached` true is that address's error, as a
+    /// lookup's is: `error.QuotaExceeded`, status 200, the answer in
+    /// `diagnostics.result`, which the batch frees with itself.
     pub fn lookupBatch(
         self: *Client,
         ips: []const []const u8,
@@ -546,7 +563,7 @@ pub const Client = struct {
                     .hit => |cached| {
                         defer self.gpa.free(cached);
                         var diag: Diagnostics = .{};
-                        batch.entries.values()[index] = if (self.parse(cached, &diag)) |answer|
+                        batch.entries.values()[index] = if (self.read(cached, &diag)) |answer|
                             .{ .ok = answer }
                         else |err|
                             .{ .failed = .{ .err = err, .diagnostics = diag } };
@@ -629,7 +646,7 @@ pub const Client = struct {
         switch (landing) {
             .served => |body| {
                 defer self.gpa.free(body);
-                const answer = self.parse(body, &diag) catch |err| switch (err) {
+                const answer = self.read(body, &diag) catch |err| switch (err) {
                     error.OutOfMemory => return error.OutOfMemory,
                     else => return .{ .failed = .{ .err = err, .diagnostics = diag } },
                 };
@@ -668,7 +685,7 @@ pub const Client = struct {
     fn answerFollowers(self: *Client, entries: []Batch.Entry, followers: []const Follower) Allocator.Error!void {
         for (followers) |follower| {
             entries[follower.index] = switch (entries[follower.leader]) {
-                .failed => |failure| .{ .failed = failure },
+                .failed => |failure| .{ .failed = try self.copyFailure(failure) },
                 .ok => |answer| if (answer.is_bogon)
                     .{ .ok = try lookup_mod.bogonLookup(self.gpa, answer.value.ip) }
                 else blk: {
@@ -760,7 +777,11 @@ pub const Client = struct {
                     },
                 };
                 self.landEntry(work, index, .{ .served = encoded });
-                return .{ .ok = answer };
+                const settled = self.refuseCapped(answer, &diag) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => return .{ .failed = .{ .err = err, .diagnostics = diag } },
+                };
+                return .{ .ok = settled };
             }
         }
         if (failures) |failed| {
@@ -792,6 +813,56 @@ pub const Client = struct {
         return .{ .client = self };
     }
 
+    /// `parse`, then `refuseCapped`: the read of an answer that was cached or
+    /// shared, which has already landed wherever it goes.
+    fn read(self: *Client, body: []const u8, diag: *Diagnostics) CallError!Lookup {
+        return self.refuseCapped(try self.parse(body, diag), diag);
+    }
+
+    /// A capped answer, one with `cap_reached` true, is a failed lookup: it is
+    /// raised as `error.QuotaExceeded`, status 200, never retried, and the
+    /// answer itself goes to `diag.result`. Nothing turns this off. Anything
+    /// else is handed back as it came. Takes the answer: it is freed here when
+    /// it cannot be kept.
+    fn refuseCapped(self: *Client, answer: Lookup, diag: *Diagnostics) CallError!Lookup {
+        if (answer.value.cap_reached != true) {
+            return answer;
+        }
+        diag.result = self.keep(answer) catch |err| {
+            answer.deinit();
+            return err;
+        };
+        diag.status = 200;
+        diag.setMessage(errors.capped_message);
+        return error.QuotaExceeded;
+    }
+
+    /// `answer` held in its own arena, so a pointer to it is all a `Diagnostics`
+    /// carries and `deinit` of it is the whole cleanup.
+    fn keep(_: *Client, answer: Lookup) Allocator.Error!*const Lookup {
+        const held = try answer.arena.allocator().create(Lookup);
+        held.* = answer;
+        return held;
+    }
+
+    /// A failure another entry can own: one holding a capped answer gets a copy
+    /// of it, parsed again from its body, since every entry frees its own.
+    fn copyFailure(self: *Client, failure: Batch.Failure) Allocator.Error!Batch.Failure {
+        const capped = failure.diagnostics.result orelse return failure;
+        var copy = failure;
+        copy.diagnostics.result = null;
+        const answer = lookup_mod.parseServed(self.gpa, capped.raw) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            // The body was read once already.
+            error.Malformed => unreachable,
+        };
+        copy.diagnostics.result = self.keep(answer) catch |err| {
+            answer.deinit();
+            return err;
+        };
+        return copy;
+    }
+
     fn parse(self: *Client, body: []const u8, diag: *Diagnostics) CallError!Lookup {
         return lookup_mod.parseServed(self.gpa, body) catch |err| switch (err) {
             error.OutOfMemory => error.OutOfMemory,
@@ -815,7 +886,8 @@ pub const Batch = struct {
     };
 
     /// A failure carries its own diagnostics, so one bad address in a batch
-    /// still explains itself.
+    /// still explains itself. A capped entry's are the ones holding its answer,
+    /// which the batch frees.
     pub const Failure = struct {
         err: CallError,
         diagnostics: Diagnostics = .{},
@@ -828,7 +900,10 @@ pub const Batch = struct {
         for (self.entries.values()) |entry| {
             switch (entry) {
                 .ok => |answer| answer.deinit(),
-                .failed => {},
+                .failed => |failure| {
+                    var diagnostics = failure.diagnostics;
+                    diagnostics.deinit();
+                },
             }
         }
         self.entries.deinit(self.gpa);

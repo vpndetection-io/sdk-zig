@@ -1048,7 +1048,7 @@ test "myIp classifies the calling address" {
     defer answer.deinit();
 
     try std.testing.expectEqualStrings("45.83.91.1", answer.value.ip);
-    try std.testing.expectEqual(true, answer.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, true), answer.value.is_vpn);
 }
 
 // The cache is keyed by address, and which address this is IS the question: a
@@ -1349,8 +1349,8 @@ test "a batch entry with a member of the wrong type, a malformed date or a requi
 }
 
 // `is_bot` and the AS's `type` are a paid plan's, so a keyless answer carries
-// neither. `type` keeps its string type and reads empty, `is_bot` reads null, and
-// the body it came from still shows the wire left them out.
+// neither. Both read null, and the body they came from shows the wire left them
+// out.
 const free_answer =
     \\{"ip":"1.1.1.1","is_bogon":false,"is_vpn":false,"is_relay":false,"is_tor":false,"is_anycast":true,
     \\"relay":{},"tor":{},"location":{"continent":"OC","continent_name":"Oceania","country":"AU","country_name":"Australia",
@@ -1363,7 +1363,7 @@ const free_answer =
 fn expectNoPaidMembers(answer: vpndetection.Lookup) !void {
     try std.testing.expectEqual(@as(?bool, null), answer.value.is_bot);
     try std.testing.expectEqualStrings("Cloudflare, Inc.", answer.value.asn.?.name);
-    try std.testing.expectEqualStrings("", answer.value.asn.?.type);
+    try std.testing.expectEqual(@as(?[]const u8, null), answer.value.asn.?.type);
     try std.testing.expect(std.mem.indexOf(u8, answer.raw, "\"type\"") == null);
     try std.testing.expect(std.mem.indexOf(u8, answer.raw, "is_bot") == null);
 }
@@ -1409,7 +1409,7 @@ test "an answer that carries the AS's type and is_bot reads them as served" {
     const served = try client.lookup("1.1.1.1");
     defer served.deinit();
     try std.testing.expectEqual(@as(?bool, true), served.value.is_bot);
-    try std.testing.expectEqualStrings("hosting", served.value.asn.?.type);
+    try std.testing.expectEqualStrings("hosting", served.value.asn.?.type.?);
 }
 
 test "a batch entry without the AS's type is read, and one with a null type fails that address alone" {
@@ -1426,56 +1426,135 @@ test "a batch entry without the AS's type is read, and one with a null type fail
     var batch = try client.lookupBatch(&.{ "1.1.1.1", "8.8.8.8" }, .{});
     defer batch.deinit();
 
-    try std.testing.expectEqualStrings("", batch.get("1.1.1.1").?.ok.value.asn.?.type);
+    try std.testing.expectEqual(@as(?[]const u8, null), batch.get("1.1.1.1").?.ok.value.asn.?.type);
     switch (batch.get("8.8.8.8").?) {
         .ok => return error.TestUnexpectedResult,
         .failed => |failure| try std.testing.expectEqual(error.ServerError, failure.err),
     }
 }
 
-// A free-plan key past its organization's full answers for the day gets the
-// basics: no `is_vpn`, no AS `type`, and `trial_expired` true. `is_vpn` stays a
-// plain bool and reads false, and `Lookup.raw` is what shows the wire left it
-// out, as it does for the AS's `type`.
+// A key past its organization's allowance gets the basics: no `is_vpn`, no AS
+// `type`, and `cap_reached` true. The call raises `QuotaExceeded` with the
+// answer in the diagnostics, and `is_vpn` and `type` read null in it, which
+// `Lookup.raw` bears out.
 const basics_answer =
     \\{"ip":"1.1.1.1","is_bogon":false,"is_relay":false,"is_tor":false,"is_anycast":true,
     \\"relay":{},"tor":{},"location":{"continent":"OC","continent_name":"Oceania","country":"AU","country_name":"Australia",
     \\"timezone":"Australia/Sydney","currency_code":"AUD","currency_name":"Australian Dollar","currency_symbol":"$",
     \\"flag_emoji":"x","flag_unicode":"U+1F1E6"},
     \\"asn":{"asn":13335,"name":"Cloudflare, Inc.","domain":"cloudflare.com","prefix":"1.1.1.0/24","country":"US","rpki_status":"valid"},
-    \\"hostname":"one.one.one.one","trial_expired":true}
+    \\"hostname":"one.one.one.one","cap_reached":true}
 ;
 
-fn expectBasics(answer: vpndetection.Lookup) !void {
-    try std.testing.expectEqual(false, answer.value.is_vpn);
-    try std.testing.expectEqual(@as(?bool, true), answer.value.trial_expired);
+const capped_message = "the organization's lookups with every field are used; this answer has the basics";
+
+/// A call that raised `QuotaExceeded` for a capped answer: the error as the
+/// corpus names it, status 200, no retry, and the basics in the diagnostics.
+fn expectCapped(failed: vpndetection.CallError!vpndetection.Lookup, diag: *const vpndetection.Diagnostics) !void {
+    if (failed) |answer| {
+        answer.deinit();
+        return error.TestUnexpectedResult;
+    } else |err| {
+        try std.testing.expectEqual(error.QuotaExceeded, err);
+        try std.testing.expect(!vpndetection.isRetryable(err));
+        try std.testing.expectEqualStrings("quota_exceeded", vpndetection.kindName(err));
+    }
+    try std.testing.expectEqual(@as(?u16, 200), diag.status);
+    try std.testing.expectEqualStrings(capped_message, diag.message());
+    const answer = (diag.result orelse return error.TestUnexpectedResult).*;
+    try std.testing.expectEqual(@as(?bool, null), answer.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, true), answer.value.cap_reached);
     try std.testing.expectEqual(@as(?bool, false), answer.value.is_relay);
     try std.testing.expectEqualStrings("Cloudflare, Inc.", answer.value.asn.?.name);
-    try std.testing.expectEqualStrings("", answer.value.asn.?.type);
+    try std.testing.expectEqual(@as(?[]const u8, null), answer.value.asn.?.type);
     try std.testing.expect(std.mem.indexOf(u8, answer.raw, "is_vpn") == null);
 }
 
-test "a free key's basics, without is_vpn, are read from the wire and from the cache, myIp included" {
+test "a capped answer raises from the wire, from the cache and from myIp, never retried" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
     try harness.stub.route("/1.1.1.1", .{ .body = basics_answer });
     try harness.stub.route("/myip", .{ .body = basics_answer });
 
+    var client = try harness.client(.{ .api_key = "key", .retries = 2 });
+    defer client.deinit();
+    var diag: vpndetection.Diagnostics = .{};
+    defer diag.deinit();
+
+    try expectCapped(client.lookupWith("1.1.1.1", .{ .diagnostics = &diag }), &diag);
+    try std.testing.expectEqual(1, harness.stub.callCount());
+
+    // The answer is cached for its minute, and each hit raises again.
+    try expectCapped(client.lookupWith("1.1.1.1", .{ .diagnostics = &diag }), &diag);
+    try expectCapped(client.lookupWith("1.1.1.1", .{ .diagnostics = &diag }), &diag);
+    try std.testing.expectEqual(1, harness.stub.callCount());
+
+    // Not cached, and raised all the same.
+    try expectCapped(client.myIpWith(.{ .diagnostics = &diag }), &diag);
+    try std.testing.expectEqual(2, harness.stub.callCount());
+}
+
+test "a capped answer raises with no diagnostics given, and leaks nothing" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/1.1.1.1", .{ .body = basics_answer });
+    try harness.stub.route("/myip", .{ .body = basics_answer });
+
+    var client = try harness.client(.{ .retries = 2 });
+    defer client.deinit();
+    try std.testing.expectError(error.QuotaExceeded, client.lookup("1.1.1.1"));
+    try std.testing.expectError(error.QuotaExceeded, client.lookup("1.1.1.1"));
+    try std.testing.expectError(error.QuotaExceeded, client.myIp());
+    var uncached = try harness.client(.{ .cache = null });
+    defer uncached.deinit();
+    try std.testing.expectError(error.QuotaExceeded, uncached.lookup("1.1.1.1"));
+}
+
+test "a diagnostics reused after a capped answer frees it and reads the next call's detail" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/1.1.1.1", .{ .body = basics_answer });
+    try harness.stub.route("/8.8.8.8", .{ .status = 401, .body = "{\"error\":\"bad key\"}" });
+    try harness.stub.routeLookup("9.9.9.9");
+
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    var diag: vpndetection.Diagnostics = .{};
+    defer diag.deinit();
+    try expectCapped(client.lookupWith("1.1.1.1", .{ .diagnostics = &diag }), &diag);
+
+    try std.testing.expectError(error.Unauthorized, client.lookupWith("8.8.8.8", .{ .diagnostics = &diag }));
+    try std.testing.expect(diag.result == null);
+    try std.testing.expectEqual(@as(?u16, 401), diag.status);
+
+    try expectCapped(client.lookupWith("1.1.1.1", .{ .diagnostics = &diag }), &diag);
+    (try client.lookupWith("9.9.9.9", .{ .diagnostics = &diag })).deinit();
+    try std.testing.expect(diag.result == null);
+}
+
+test "a bogon and an answer without cap_reached never raise, and a false one is answered" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    const arena = harness.stub.arena.allocator();
+    try harness.stub.route("/8.8.8.8", .{ .body = try std.mem.replaceOwned(u8, arena, basics_answer, "\"cap_reached\":true", "\"cap_reached\":false") });
+
     var client = try harness.client(.{ .api_key = "key" });
     defer client.deinit();
-    const served = try client.lookup("1.1.1.1");
-    defer served.deinit();
-    try expectBasics(served);
-
-    const cached = try client.lookup("1.1.1.1");
-    defer cached.deinit();
-    try std.testing.expectEqual(1, harness.stub.callCount());
-    try expectBasics(cached);
-
-    const mine = try client.myIp();
-    defer mine.deinit();
-    try expectBasics(mine);
+    const bogon = try client.lookup("10.0.0.1");
+    defer bogon.deinit();
+    try std.testing.expect(bogon.is_bogon);
+    const keyless = try client.lookup("1.1.1.1");
+    defer keyless.deinit();
+    try std.testing.expectEqual(@as(?bool, null), keyless.value.cap_reached);
+    const full = try client.lookup("8.8.8.8");
+    defer full.deinit();
+    try std.testing.expectEqual(@as(?bool, false), full.value.cap_reached);
+    try std.testing.expectEqual(@as(?bool, null), full.value.is_vpn);
 }
 
 test "an answer that carries is_vpn reads it as served, and one with a null or non-boolean is_vpn is refused" {
@@ -1483,46 +1562,86 @@ test "an answer that carries is_vpn reads it as served, and one with a null or n
     const harness = try Harness.start(gpa);
     defer harness.deinit();
     const arena = harness.stub.arena.allocator();
-    try harness.stub.route("/1.1.1.1", .{ .body = try std.mem.replaceOwned(u8, arena, basics_answer, "\"is_relay\":false,", "\"is_vpn\":true,\"is_relay\":false,") });
+    const uncapped = try std.mem.replaceOwned(u8, arena, basics_answer, ",\"cap_reached\":true", "");
+    try harness.stub.route("/1.1.1.1", .{ .body = try std.mem.replaceOwned(u8, arena, uncapped, "\"is_relay\":false,", "\"is_vpn\":true,\"is_relay\":false,") });
 
     var client = try harness.client(.{ .api_key = "key" });
     defer client.deinit();
     const served = try client.lookup("1.1.1.1");
     defer served.deinit();
-    try std.testing.expectEqual(true, served.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, true), served.value.is_vpn);
     try std.testing.expect(std.mem.indexOf(u8, served.raw, "\"is_vpn\":true") != null);
 
     for ([_][]const u8{ "null", "\"true\"", "0", "{}" }) |bad| {
         const text = try std.fmt.allocPrint(arena, "\"is_vpn\":{s},\"is_relay\":false,", .{bad});
-        try harness.stub.route("/8.8.8.8", .{ .body = try std.mem.replaceOwned(u8, arena, basics_answer, "\"is_relay\":false,", text) });
+        try harness.stub.route("/8.8.8.8", .{ .body = try std.mem.replaceOwned(u8, arena, uncapped, "\"is_relay\":false,", text) });
         try std.testing.expectError(error.ServerError, client.lookup("8.8.8.8"));
     }
 }
 
-test "a batch entry without is_vpn is read, and one with a null is_vpn fails that address alone" {
+/// The entry's failure, or a failed test when the address was answered.
+fn failureOf(entry: vpndetection.Batch.Entry) !vpndetection.Batch.Failure {
+    return switch (entry) {
+        .failed => |failure| failure,
+        .ok => error.TestUnexpectedResult,
+    };
+}
+
+test "a capped batch entry is that address's error, and an entry without is_vpn is read" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
     try harness.stub.route("/batch", .{
-        .body = "{\"results\":{\"1.1.1.1\":{\"ip\":\"1.1.1.1\",\"trial_expired\":true}," ++
+        .body = "{\"results\":{\"1.1.1.1\":{\"ip\":\"1.1.1.1\",\"cap_reached\":true}," ++
             "\"4.4.4.4\":{\"ip\":\"4.4.4.4\",\"is_vpn\":true}," ++
+            "\"9.9.9.9\":{\"ip\":\"9.9.9.9\"}," ++
             "\"8.8.8.8\":{\"ip\":\"8.8.8.8\",\"is_vpn\":null}}}",
         .verbatim = true,
     });
     var client = try harness.client(.{ .retries = 2, .api_key = "key" });
     defer client.deinit();
-    var batch = try client.lookupBatch(&.{ "1.1.1.1", "4.4.4.4", "8.8.8.8" }, .{});
+    var batch = try client.lookupBatch(&.{ "1.1.1.1", "4.4.4.4", "9.9.9.9", "8.8.8.8" }, .{});
     defer batch.deinit();
 
-    const basics = batch.get("1.1.1.1").?.ok;
-    try std.testing.expectEqual(false, basics.value.is_vpn);
-    try std.testing.expectEqual(@as(?bool, true), basics.value.trial_expired);
-    try std.testing.expect(std.mem.indexOf(u8, basics.raw, "is_vpn") == null);
-    try std.testing.expectEqual(true, batch.get("4.4.4.4").?.ok.value.is_vpn);
+    const capped = try failureOf(batch.get("1.1.1.1").?);
+    try std.testing.expectEqual(error.QuotaExceeded, capped.err);
+    try std.testing.expectEqual(@as(?u16, 200), capped.diagnostics.status);
+    const basics = capped.diagnostics.result.?;
+    try std.testing.expectEqual(@as(?bool, null), basics.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, true), basics.value.cap_reached);
+    try std.testing.expectEqual(@as(?bool, true), batch.get("4.4.4.4").?.ok.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, null), batch.get("9.9.9.9").?.ok.value.is_vpn);
     switch (batch.get("8.8.8.8").?) {
         .ok => return error.TestUnexpectedResult,
         .failed => |failure| try std.testing.expectEqual(error.ServerError, failure.err),
     }
+    try std.testing.expectEqual(1, harness.stub.callCount());
+}
+
+// Entries keyed by two spellings of one carried address share one request, and
+// each owns its answer: a capped one is copied, never freed twice, which the
+// testing allocator reports.
+test "two spellings of one capped address each carry their own answer" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/1.1.1.1", .{ .body = basics_answer });
+
+    var client = try harness.client(.{ .retries = 0, .api_key = "key" });
+    defer client.deinit();
+    var batch = try client.lookupBatch(&.{ "1.1.1.1", "::ffff:1.1.1.1" }, .{});
+    defer batch.deinit();
+
+    try std.testing.expectEqual(2, batch.count());
+    var held: [2]*const vpndetection.Lookup = undefined;
+    for (&held, batch.keys()) |*slot, ip| {
+        const failure = try failureOf(batch.get(ip).?);
+        try std.testing.expectEqual(error.QuotaExceeded, failure.err);
+        slot.* = failure.diagnostics.result.?;
+        try std.testing.expectEqualStrings("1.1.1.1", slot.*.value.ip);
+    }
+    try std.testing.expect(held[0] != held[1]);
+    try std.testing.expectEqual(1, harness.stub.callCount());
 }
 
 test "a date-time in any of RFC 3339's spellings is read" {

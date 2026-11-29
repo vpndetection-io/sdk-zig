@@ -27,6 +27,17 @@ fn failsAsServerError(client: *vpndetection.Client, ip: []const u8) bool {
     return false;
 }
 
+fn raisesCapped(client: *vpndetection.Client, ip: []const u8) bool {
+    var diag: vpndetection.Diagnostics = .{};
+    defer diag.deinit();
+    var answer = client.lookupWith(ip, .{ .diagnostics = &diag }) catch |err| {
+        const held = diag.result orelse return false;
+        return err == error.QuotaExceeded and std.mem.eql(u8, held.value.ip, ip) and held.value.cap_reached == true;
+    };
+    answer.deinit();
+    return false;
+}
+
 fn batchOf(client: *vpndetection.Client, ips: []const []const u8) bool {
     var batch = client.lookupBatch(ips, .{}) catch return false;
     defer batch.deinit();
@@ -62,6 +73,31 @@ test "concurrent lookups of one address send one request" {
     for (&futures) |*future| {
         try std.testing.expect(future.await(io));
     }
+    try std.testing.expectEqual(1, harness.stub.callCount());
+}
+
+// Each waiter reads the leader's served body itself, so each raises with an
+// answer of its own, which the testing allocator proves is freed once apiece.
+test "concurrent lookups of one capped address each raise with their own answer from one request" {
+    const harness = try start(std.testing.allocator, .fromMilliseconds(300));
+    defer harness.deinit();
+    try harness.stub.route("/" ++ address, .ok("{\"ip\":\"" ++ address ++ "\",\"cap_reached\":true}"));
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    const io = harness.io();
+
+    var futures: [callers]Io.Future(bool) = undefined;
+    for (&futures) |*future| {
+        future.* = try io.concurrent(raisesCapped, .{ &client, address });
+    }
+    var every = true;
+    for (&futures) |*future| {
+        if (!future.await(io)) every = false;
+    }
+    try std.testing.expect(every);
+    try std.testing.expectEqual(1, harness.stub.callCount());
+    // And it is held: the next one raises from the cache with no request.
+    try std.testing.expect(raisesCapped(&client, address));
     try std.testing.expectEqual(1, harness.stub.callCount());
 }
 

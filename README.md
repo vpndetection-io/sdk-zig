@@ -24,7 +24,7 @@ Requires Zig **0.16.0**, **0.17.0** or **0.17.1**. Zig is pre-1.0 and its standa
 
 ## Usage
 
-**No API key needed to start.** Lookups need no API key to try: the free plan answers each address's first lookups of the day without one. A free API key answers your organization's first lookups each day with every field, and the basics with no cap. The Data plan answers every field on every lookup. The free plan's answer holds `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname`, `location` and `asn`, the AS's country and RPKI status included, bar `is_vpn` on a free key's answer past the day's full answers; `is_bot` and the AS's `type` come with every field, on a paid plan or a free key's full answers.
+**No API key needed to start.** Lookups need no API key to try: the free plan answers each address's first lookups of the day without one. A free API key answers your organization's first lookups each day with every field, and the basics past them, which the library raises as `QuotaExceeded` ([below](#a-capped-answer-raises)). The Data plan answers every field on every lookup. The free plan's answer holds `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname`, `location` and `asn`, the AS's country and RPKI status included; `is_bot` and the AS's `type` come with every field, on a paid plan or a free key's full answers.
 
 ```zig
 const std = @import("std");
@@ -34,14 +34,28 @@ pub fn main(init: std.process.Init) !void {
     var client = try vpndetection.Client.init(init.gpa, init.io, .{});
     defer client.deinit();
 
-    const result = try client.lookup("45.83.91.1");
+    var diag: vpndetection.Diagnostics = .{};
+    defer diag.deinit();
+    const result = client.lookupWith("45.83.91.1", .{ .diagnostics = &diag }) catch |err| switch (err) {
+        error.QuotaExceeded => {
+            // Your organization's lookups with every field are used: the answer
+            // has the basics, and the diagnostics hold it. No answer is a spent
+            // allowance.
+            const basics = diag.result orelse return err;
+            std.debug.print("{s}\n", .{basics.value.asn.?.name});
+            return;
+        },
+        else => return err,
+    };
     defer result.deinit();
 
-    std.debug.print("{}\n", .{result.value.is_vpn});              // true
+    std.debug.print("{?}\n", .{result.value.is_vpn});              // true
     std.debug.print("{s}\n", .{result.value.location.?.country}); // the ISO 3166 country code
     std.debug.print("{s}\n", .{result.value.asn.?.name});         // who runs the announcing network
 }
 ```
+
+A lookup whose answer carries `cap_reached: true` fails with `error.QuotaExceeded` rather than handing you the basics as if they were the whole answer: your organization's lookups with every field are used, and nothing turns this off. It is not retried, its status is 200, and the answer is `diag.result`, so catching the error is the way to carry on. See [A capped answer raises](#a-capped-answer-raises).
 
 The whole program is in [example/lookup.zig](example/lookup.zig); `zig build example` builds it.
 
@@ -70,7 +84,7 @@ defer client.deinit();
 const result = try client.lookup("45.83.91.1");
 defer result.deinit();
 
-std.debug.print("{}\n", .{result.value.is_vpn});                  // true
+std.debug.print("{?}\n", .{result.value.is_vpn});                 // true
 std.debug.print("{}\n", .{result.value.is_hosting orelse false}); // true, on a paid plan
 std.debug.print("{s}\n", .{result.value.vpn.?.provider.?});       // nordvpn, on a paid plan
 ```
@@ -139,13 +153,13 @@ defer batch.deinit();
 
 for (batch.keys(), batch.values()) |ip, entry| {
     switch (entry) {
-        .ok => |answer| std.debug.print("{s}: {}\n", .{ ip, answer.value.is_vpn }),
+        .ok => |answer| std.debug.print("{s}: {?}\n", .{ ip, answer.value.is_vpn }),
         .failed => |failure| std.debug.print("{s}: {s}\n", .{ ip, failure.diagnostics.message() }),
     }
 }
 ```
 
-Results are keyed by address, in the order you first listed each one, so duplicates in your list collapse into a single entry and one address failing never loses the rest: it carries its error as its value, with the status the API would have given that address on its own.
+Results are keyed by address, in the order you first listed each one, so duplicates in your list collapse into a single entry and one address failing never loses the rest: it carries its error as its value, with the status the API would have given that address on its own. An entry whose answer carries `cap_reached: true` is that entry's error, `QuotaExceeded`, and `failure.diagnostics.result` is its answer; the batch frees it with itself.
 
 How many chunks are in flight at once, and how many times a failed chunk is retried, are configurable per call:
 
@@ -225,6 +239,25 @@ defer result.deinit();
 The error set is `BadRequest`, `Unauthorized`, `Forbidden`, `RateLimited`, `QuotaExceeded`, `ServerError` and `Network`, plus `OutOfMemory` from the allocator.
 
 Note that `RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are not the same thing. A rate limit is when the API faces extreme traffic bursts and so retrying later works; but a spent quota needs your allowance raised or the window to roll over. The library retries rate limits for you, but not if your quota is exceeded.
+
+### A capped answer raises
+
+Past its organization's allowance (a free key's full answers for the UTC day, or a paid key's quota or overage cap) a key still gets an answer: the basics, with `cap_reached: true`, and no `is_vpn`. The library does not hand that back as if it were the whole answer. The lookup fails with `error.QuotaExceeded`, which is not retried, with status 200 and the message `the organization's lookups with every field are used; this answer has the basics`. The answer itself, typed as a lookup's, is `diagnostics.result`, which the diagnostics own: `deinit` them to free it, as the first sample does, or let the next call that takes them do it. A call given no diagnostics frees it itself.
+
+```zig
+var diag: vpndetection.Diagnostics = .{};
+defer diag.deinit();
+if (client.lookupWith("45.83.91.1", .{ .diagnostics = &diag })) |answer| {
+    answer.deinit();
+} else |err| switch (err) {
+    error.QuotaExceeded => if (diag.result) |basics| {
+        std.debug.print("{?}\n", .{basics.value.cap_reached}); // true: the basics, with no is_vpn
+    },
+    else => return err,
+}
+```
+
+It raises on `myIpWith` with a key and on a cached answer (held at most a minute, and every hit raises again) and, in a batch, only for that entry. A private or reserved address and a lookup without a key never raise. No option turns it off. `diag.result` null after `QuotaExceeded` is the other kind: a spent allowance answered 429.
 
 ### Timeouts
 
@@ -330,13 +363,12 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-The free plan leaves out `is_hosting`, `is_cdn`, the four proxy flags and the carrier, satellite, SSH, SMTP, web, DNS resolver and BitTorrent flags, of the detail behind each flag it answers only Tor's and relay's, and it leaves out `is_bot`, `bot`, the AS's `type`, `company`, `abuse` and the finer `location` members, such as `city`; a free-plan key's answer carries `trial_expired`, true once your organization's full answers for the UTC day are used up, and a paid key's carries `cap_reached`, true once its organization's overage cap is reached and the answer has the basics and `is_vpn`; `user_agent` is there only when the lookup sent one, with every field. Every field beyond `ip` is optional, because your key decides which of them the API sends, bar two: `is_vpn` stays a plain `bool` and the AS's `type` a plain string, reading `false` and empty when the answer leaves them out, so `result.raw` is what shows whether it carried one. `is_vpn` is absent from a free key's answer past its organization's full answers for the day, when `trial_expired` is true: a `false` then means "not in this answer", never "not a VPN". `null` means "not in your plan", not "checked, and no".
+The free plan leaves out `is_hosting`, `is_cdn`, the four proxy flags and the carrier, satellite, SSH, SMTP, web, DNS resolver and BitTorrent flags, of the detail behind each flag it answers only Tor's and relay's, and it leaves out `is_bot`, `bot`, the AS's `type`, `company`, `abuse` and the finer `location` members, such as `city`; every answer to a key carries `cap_reached`, false while the answer has every field (a true one raises, above); `user_agent` is there only when the lookup sent one, with every field. Every field beyond `ip` is optional, because your key decides which of them the API sends, `is_vpn` and the AS's `type` included: a capped answer leaves them out, and they read `null` then, never `false` or an empty string. `null` means "not in your plan", not "checked, and no".
 
 ```zig
 const hosting = result.value.is_hosting orelse false; // when you only want the flag
 if (result.value.is_hosting == null) { ... }          // on the free plan: not in your plan
-if (result.value.trial_expired == true) { ... }      // a free-plan key past the day's full answers: no is_vpn
-if (result.value.cap_reached == true) { ... }        // a paid key past its overage cap
+if (result.value.is_vpn) |flagged| { ... }            // null when the answer leaves it out
 ```
 
 ## Other Libraries

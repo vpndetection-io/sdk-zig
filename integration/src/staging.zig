@@ -65,7 +65,10 @@ pub const Rung = struct {
     }
 };
 
-/// One tier's answer about `probe`, and what the wire carried alongside it.
+/// One tier's answer about `probe`, and what the wire carried alongside it. A
+/// key past its organization's allowance is answered with the basics and
+/// `cap_reached` true, which the library raises as `quota_exceeded`: that
+/// error's `result` is the answer here, so a rung reads either the same way.
 pub const Fixture = struct {
     rung: *Rung,
     lookup: vpndetection.Lookup,
@@ -88,10 +91,11 @@ pub const Fixture = struct {
         return self.served.value.object.count();
     }
 
-    /// Whether this is a free key's answer past its organization's full answers
-    /// for the day: `trial_expired` true, the basics, and no `is_vpn`.
+    /// Whether this is an answer past its organization's allowance, which the
+    /// library raised as `quota_exceeded` and handed over as the error's
+    /// result: `cap_reached` true, the basics, and no `is_vpn`.
     pub fn basics(self: Fixture) bool {
-        const marker = self.served.value.object.get("trial_expired") orelse return false;
+        const marker = self.served.value.object.get("cap_reached") orelse return false;
         return marker == .bool and marker.bool;
     }
 };
@@ -106,7 +110,17 @@ pub fn answerFor(gpa: Allocator, tier: Tier) !Fixture {
     const rung = try Rung.start(gpa, tier, .{});
     errdefer rung.deinit();
 
-    const lookup = try rung.client.lookup(probe);
+    var diag: vpndetection.Diagnostics = .{};
+    defer diag.deinit();
+    const lookup = rung.client.lookupWith(probe, .{ .diagnostics = &diag }) catch |err| blk: {
+        if (err != error.QuotaExceeded) return err;
+        // Status 200 and an answer is a capped one; none is a spent allowance.
+        const held = diag.result orelse return err;
+        try std.testing.expectEqual(@as(?u16, 200), diag.status);
+        // The fixture owns it from here.
+        diag.result = null;
+        break :blk held.*;
+    };
     errdefer lookup.deinit();
 
     if (tier.secret() != null and !rung.proxy.carriedKey()) {
@@ -128,15 +142,14 @@ pub fn assertShape(fixture: Fixture) !void {
     try std.testing.expectEqualStrings(probe, answer.ip);
     try std.testing.expect(!fixture.lookup.is_bogon);
 
-    // A plain bool rather than an optional: served on every answer but a free
-    // key's past its organization's full answers for the day, whose
-    // `trial_expired` says so, and which then reads false.
+    // Served on every answer but a capped one, whose `cap_reached` says so, and
+    // which reads null then, never false.
     if (fixture.basics()) {
         try std.testing.expect(!fixture.has("is_vpn"));
-        try std.testing.expect(!answer.is_vpn);
+        try std.testing.expectEqual(@as(?bool, null), answer.is_vpn);
     } else {
         try std.testing.expect(fixture.has("is_vpn"));
-        try std.testing.expectEqual(fixture.served.value.object.get("is_vpn").?.bool, answer.is_vpn);
+        try std.testing.expectEqual(@as(?bool, fixture.served.value.object.get("is_vpn").?.bool), answer.is_vpn);
     }
 
     try assertVpn(answer.vpn);
@@ -172,9 +185,8 @@ pub fn assertShape(fixture: Fixture) !void {
     }
 }
 
-/// `is_bot`, and `asn.type` read as an empty string when the wire leaves it
-/// out: a member the answer carries reads as served, and one it leaves out
-/// reads as the library's absent value.
+/// `is_bot`, and `asn.type`: a member the answer carries reads as served, and
+/// one it leaves out reads as the library's absent value, null.
 fn assertPaidMembers(fixture: Fixture) !void {
     const answer = fixture.lookup.value;
     const served = fixture.served.value.object;
@@ -191,9 +203,9 @@ fn assertPaidMembers(fixture: Fixture) !void {
     };
     if (wire.get("type")) |kind| {
         if (kind != .string) return error.TestUnexpectedResult;
-        try std.testing.expectEqualStrings(kind.string, asn.type);
+        try std.testing.expectEqualStrings(kind.string, asn.type orelse return error.TestExpectedEqual);
     } else {
-        try std.testing.expectEqualStrings("", asn.type);
+        try std.testing.expectEqual(@as(?[]const u8, null), asn.type);
     }
 }
 
@@ -264,17 +276,6 @@ fn isEmpty(value: anytype) bool {
         }
     }
     return true;
-}
-
-/// Whether `field` is a member `Answer` holds as a plain value, as `is_vpn`: the
-/// wire may leave it out, and the answer then reads the type's empty value.
-pub fn heldPlain(field: []const u8) bool {
-    inline for (std.meta.fields(Answer)) |member| {
-        if (std.mem.eql(u8, member.name, field)) {
-            return @typeInfo(member.type) == .bool;
-        }
-    }
-    return false;
 }
 
 /// Whether the client holds a value for the WIRE name `field`, and whether that

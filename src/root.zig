@@ -15,21 +15,39 @@
 //! var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
 //! defer client.deinit();
 //!
-//! const result = try client.lookup("45.83.91.1");
+//! var diag: vpndetection.Diagnostics = .{};
+//! defer diag.deinit();
+//! const result = client.lookupWith("45.83.91.1", .{ .diagnostics = &diag }) catch |err| switch (err) {
+//!     error.QuotaExceeded => {
+//!         // Your organization's lookups with every field are used: the answer
+//!         // has the basics, and diag.result holds it. Null is a spent allowance.
+//!         const basics = diag.result orelse return err;
+//!         std.debug.print("{s}\n", .{basics.value.asn.?.name});
+//!         return;
+//!     },
+//!     else => return err,
+//! };
 //! defer result.deinit();
-//! std.debug.print("{}\n", .{result.value.is_vpn});
+//! std.debug.print("{?}\n", .{result.value.is_vpn});
 //! ```
+//!
+//! # A capped answer raises
+//!
+//! An answer with `cap_reached: true` is never returned: the lookup fails with
+//! `error.QuotaExceeded` (not retryable, status 200, in `Diagnostics`), from the
+//! cache as from the wire, and a batch entry's value is that error as a
+//! failing address's is. The answer, with the basics, is `Diagnostics.result`,
+//! which the diagnostics own. No option turns this off; catching it is the one
+//! way to carry on. A bogon and an answer without a key never raise.
 //!
 //! # Absent is not false
 //!
-//! Every field beyond `ip` and `is_vpn` is optional, because your key decides
-//! which of them the API sends. `null` means "not in your plan", which is a
-//! different answer from `false`. Read the optional itself wherever that
-//! matters, or `orelse false` when all you want to know is whether an address
-//! is flagged. `is_vpn` stays a plain `bool`: a free key's answer past its
-//! organization's full answers for the day leaves it out, and it reads `false`
-//! then, meaning "not in this answer", never "not a VPN". `Lookup.raw` tells
-//! the two apart, and `trial_expired` is true on such an answer.
+//! Every field beyond `ip` is optional, because your key decides which of them
+//! the API sends. `null` means "not in your plan", which is a different answer
+//! from `false`. Read the optional itself wherever that matters, or `orelse
+//! false` when all you want to know is whether an address is flagged. `is_vpn`
+//! and the AS's `type` are optional too: a capped answer leaves them out, and
+//! they read `null` then, never `false` or an empty string.
 //!
 //! # Memory
 //!

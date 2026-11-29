@@ -68,6 +68,8 @@ const rules = [_]Entry{
     .{ .T = lookup.DnsResolverDetail, .name = "last_seen", .form = .date },
     .{ .T = lookup.BitTorrentDetail, .name = "first_seen", .form = .date },
     .{ .T = lookup.BitTorrentDetail, .name = "last_seen", .form = .date },
+    .{ .T = lookup.Answer, .name = "is_vpn", .non_null = true },
+    .{ .T = lookup.Asn, .name = "type", .non_null = true },
     .{ .T = lookup.Asn, .name = "country", .required = true, .non_null = true },
     .{ .T = lookup.Asn, .name = "rpki_status", .required = true, .non_null = true },
     .{ .T = entitlement.EntitlementApikey, .name = "expires", .form = .date_time },

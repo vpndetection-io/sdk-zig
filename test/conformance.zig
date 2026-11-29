@@ -136,8 +136,24 @@ test "a lookup preserves absent versus false across every plan shape" {
 
         var client = try harness.client(.{});
         defer client.deinit();
-        const result = try client.lookup(ip);
-        defer result.deinit();
+        var diag: vpndetection.Diagnostics = .{};
+        defer diag.deinit();
+        const served = client.lookupWith(ip, .{ .diagnostics = &diag });
+        // An answer that raises hands back its result in the diagnostics.
+        const result: vpndetection.Lookup = if (case.expect.raises) |raises| blk: {
+            const err = raised(served, case.name) orelse return error.TestUnexpectedResult;
+            std.testing.expectEqualStrings(raises.kind, vpndetection.kindName(err)) catch |e| {
+                std.debug.print("{s}: raised {s}, want {s}\n", .{ case.name, vpndetection.kindName(err), raises.kind });
+                return e;
+            };
+            try std.testing.expectEqual(raises.retryable, vpndetection.isRetryable(err));
+            try std.testing.expectEqual(@as(?u16, raises.status), diag.status);
+            try std.testing.expectEqualStrings(capped_message, diag.message());
+            // Never retried: the client's two retries stay unspent.
+            try std.testing.expectEqual(1, harness.stub.callCount());
+            break :blk (diag.result orelse return error.TestUnexpectedResult).*;
+        } else try served;
+        defer if (case.expect.raises == null) result.deinit();
 
         try std.testing.expectEqualStrings(case.expect.ip, result.value.ip);
         try std.testing.expectEqual(case.expect.isBogon, result.is_bogon);
@@ -151,22 +167,21 @@ test "a lookup preserves absent versus false across every plan shape" {
             };
         }
         for (case.expect.absent) |name| {
-            // A member held as a plain value reads false, and is among the
-            // members the wire left out: `raw` is what shows it.
-            if (corpus.isHeld(name)) {
-                std.testing.expectEqual(corpus.Member{ .flag = false }, corpus.member(result.value, name)) catch |err| {
-                    std.debug.print("{s}: {s} must read false\n", .{ case.name, name });
-                    return err;
-                };
-                const carried = try corpus.carries(arena.allocator(), result.raw, name);
-                std.testing.expect(!carried) catch |err| {
-                    std.debug.print("{s}: {s} must be left out of the answer\n", .{ case.name, name });
-                    return err;
-                };
-                continue;
-            }
             std.testing.expectEqual(corpus.Member.absent, corpus.member(result.value, name)) catch |err| {
                 std.debug.print("{s}: {s} must be ABSENT\n", .{ case.name, name });
+                return err;
+            };
+        }
+        // The held members read as the language's absence, never `false` or an
+        // empty string, and the wire left them out.
+        for (case.expect.heldAbsent) |path| {
+            std.testing.expectEqual(corpus.Member.absent, corpus.held(result.value, path)) catch |err| {
+                std.debug.print("{s}: {s} must be ABSENT, never false or an empty string\n", .{ case.name, path });
+                return err;
+            };
+            const carried = try corpus.carries(arena.allocator(), result.raw, path);
+            std.testing.expect(!carried) catch |err| {
+                std.debug.print("{s}: {s} must be left out of the answer\n", .{ case.name, path });
                 return err;
             };
         }
@@ -288,7 +303,108 @@ test "one bad address does not lose the rest of the batch" {
         try std.testing.expectEqualStrings(want, vpndetection.kindName(failure.err));
         try std.testing.expectEqualStrings("not a valid IP address", failure.diagnostics.message());
     }
-    try std.testing.expect(!batch.get("1.1.1.1").?.ok.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, false), batch.get("1.1.1.1").?.ok.value.is_vpn);
+}
+
+/// Serves each address of a batch case the body the case gives it.
+fn routeServed(harness: *Harness, case: corpus.BatchCase) !void {
+    const served = case.served.?.object;
+    for (served.keys(), served.values()) |ip, body| {
+        try harness.stub.route(try harness.stub.printed("/{s}", .{ip}), .{
+            .body = try corpus.json(harness.stub.arena.allocator(), body),
+        });
+    }
+}
+
+/// An entry that failed, or a failed test.
+fn failureOf(entry: vpndetection.Batch.Entry, name: []const u8, ip: []const u8) !vpndetection.Batch.Failure {
+    return switch (entry) {
+        .failed => |failure| failure,
+        .ok => {
+            std.debug.print("{s}: {s} was answered, want its error\n", .{ name, ip });
+            return error.TestUnexpectedResult;
+        },
+    };
+}
+
+// The error is the entry's value as a failing address's is, carrying the
+// entry's own answer, and the other entries are answered.
+test "a capped batch entry is that entry's error and the batch returns" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    const case = data.value.batchCase("a-capped-entry-is-that-entrys-error");
+
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try routeServed(harness, case);
+
+    var client = try harness.client(.{ .retries = 2, .api_key = "key" });
+    defer client.deinit();
+    var batch = try client.lookupBatch(case.input, .{});
+    defer batch.deinit();
+
+    for (case.expect.keys, batch.keys()) |want, got| {
+        try std.testing.expectEqualStrings(want, got);
+    }
+    for (case.expect.errorKeys) |ip| {
+        const failure = try failureOf(batch.get(ip).?, case.name, ip);
+        const want = case.expect.errorKinds.?.object.get(ip).?.string;
+        try std.testing.expectEqualStrings(want, vpndetection.kindName(failure.err));
+        try std.testing.expectEqual(case.expect.errorRetryable.?.object.get(ip).?.bool, vpndetection.isRetryable(failure.err));
+        try std.testing.expectEqual(@as(?u16, @intCast(case.expect.errorStatus.?.object.get(ip).?.integer)), failure.diagnostics.status);
+        try std.testing.expectEqualStrings(capped_message, failure.diagnostics.message());
+        const result = failure.diagnostics.result orelse return error.TestUnexpectedResult;
+        try std.testing.expectEqualStrings(case.expect.errorResultIp.?.object.get(ip).?.string, result.value.ip);
+        try std.testing.expectEqual(@as(?bool, true), result.value.cap_reached);
+    }
+    for (case.expect.keys) |ip| {
+        const failed = for (case.expect.errorKeys) |key| {
+            if (std.mem.eql(u8, key, ip)) break true;
+        } else false;
+        if (!failed) {
+            try std.testing.expectEqual(@as(?bool, false), batch.get(ip).?.ok.value.cap_reached);
+        }
+    }
+    // One request, and none per entry: nothing is retried.
+    try std.testing.expectEqual(case.expect.httpRequests.?, harness.stub.callCount());
+}
+
+// The cache keeps a capped answer a minute at most (`cache.zig` pins the
+// expiry), and every hit raises again, a batch entry's included.
+test "a capped answer raises again from the cache" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    const case = data.value.batchCase("a-capped-answer-raises-again-from-cache");
+
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try routeServed(harness, case);
+
+    var client = try harness.client(.{ .retries = 2, .api_key = "key" });
+    defer client.deinit();
+    const ip = case.input[0];
+    const kind = case.expect.errorKinds.?.object.get(ip).?.string;
+
+    for (0..case.repeat.?) |call| {
+        var diag: vpndetection.Diagnostics = .{};
+        defer diag.deinit();
+        const err = raised(client.lookupWith(ip, .{ .diagnostics = &diag }), case.name) orelse return error.TestUnexpectedResult;
+        std.testing.expectEqualStrings(kind, vpndetection.kindName(err)) catch |e| {
+            std.debug.print("{s}: lookup {d} raised {s}, want {s}\n", .{ case.name, call + 1, vpndetection.kindName(err), kind });
+            return e;
+        };
+        try std.testing.expectEqualStrings(ip, (diag.result orelse return error.TestUnexpectedResult).value.ip);
+    }
+    var batch = try client.lookupBatch(case.input, .{});
+    defer batch.deinit();
+    const failure = try failureOf(batch.get(ip).?, case.name, ip);
+    try std.testing.expectEqualStrings(kind, vpndetection.kindName(failure.err));
+    try std.testing.expectEqualStrings(ip, (failure.diagnostics.result orelse return error.TestUnexpectedResult).value.ip);
+
+    try std.testing.expect(case.expect.everyCallRaises.?);
+    try std.testing.expectEqual(case.expect.httpRequests.?, harness.stub.callCount());
 }
 
 test "a cache hit issues no second request" {
@@ -472,6 +588,20 @@ test "every generated range is reachable through the predicate" {
         try std.testing.expect(vpndetection.isBogon(cidr[0..std.mem.indexOfScalar(u8, cidr, '/').?]));
     }
 }
+
+/// What a call that should have raised raised, or null after saying it did not.
+fn raised(result: vpndetection.CallError!vpndetection.Lookup, name: []const u8) ?vpndetection.CallError {
+    if (result) |answer| {
+        answer.deinit();
+        std.debug.print("{s}: the call should have raised\n", .{name});
+        return null;
+    } else |err| {
+        return err;
+    }
+}
+
+/// The message every SDK raises a capped answer with, pinned here word for word.
+const capped_message = "the organization's lookups with every field are used; this answer has the basics";
 
 fn errorOf(result: vpndetection.CallError!vpndetection.Lookup, name: []const u8) vpndetection.CallError {
     if (result) |answer| {

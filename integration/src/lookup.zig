@@ -3,10 +3,11 @@
 //! Nothing here pins a field COUNT. The tiers are asserted as a RELATION, each
 //! one serving a superset of the tier below it, so a pricing change stays a
 //! pricing change instead of arriving as a red SDK build. What a served answer
-//! must satisfy on every tier: `ip` always, and `is_vpn` unless a free key's
-//! answer is past its organization's full answers for the day, which says so
-//! with `trial_expired`; a present flag is a real boolean; a field a higher tier serves is ABSENT on a lower one rather
-//! than false; a populated detail object carries its documented keys; an empty
+//! must satisfy on every tier: `ip` always, and `is_vpn` unless the answer is
+//! past its organization's allowance, which says so with `cap_reached` and which
+//! the library raises as `quota_exceeded`, its answer the error's `result`; a
+//! present flag is a real boolean; a field a higher tier serves is ABSENT on a
+//! lower one rather than false; a populated detail object carries its documented keys; an empty
 //! one means its flag is false.
 
 const std = @import("std");
@@ -52,13 +53,17 @@ test "each tier serves a superset of the tier below" {
         var fixture = try staging.answerFor(gpa, tier);
         errdefer fixture.deinit();
         std.debug.print("{t}: {d} fields\n", .{ tier, tierFields(fixture) });
+        // The basics past an allowance are no rung of the ladder: they leave out
+        // what the plan serves, so they compare with nothing.
+        if (fixture.basics()) {
+            std.debug.print("{t} is past its allowance, so it is left out of the comparison\n", .{tier});
+            fixture.deinit();
+            continue;
+        }
 
         if (below) |lower| {
             for (lower.served.value.object.keys()) |field| {
                 if (!fixture.has(field)) {
-                    // The basics a free key answers past the day's full answers
-                    // leave `is_vpn` out, which every other rung serves.
-                    if (std.mem.eql(u8, field, "is_vpn") and fixture.basics()) continue;
                     std.debug.print("{t} drops {s}, which {t} serves\n", .{ tier, field, lower.rung.tier });
                     return error.TestExpectedEqual;
                 }
@@ -84,30 +89,34 @@ test "each tier serves a superset of the tier below" {
     }
 }
 
-/// trial_expired marks a free-plan key's answers, and no other: it is not a
+/// cap_reached is on every answer to a key and on no keyless one: it is not a
 /// field a tier serves.
 fn tierFields(fixture: staging.Fixture) usize {
-    return fixture.fields() - @intFromBool(fixture.has("trial_expired"));
+    return fixture.fields() - @intFromBool(fixture.has("cap_reached"));
 }
 
-test "a free-plan key's answer has every field or the basics, and says which" {
+test "a free-plan key's answer has every field, or raises quota_exceeded with the basics, and says which" {
     try Tier.free.require();
     const gpa = std.testing.allocator;
     var fixture = try staging.answerFor(gpa, .free);
     defer fixture.deinit();
 
-    const expired = switch (fixture.served.value.object.get("trial_expired") orelse return error.TestExpectedEqual) {
+    const capped = switch (fixture.served.value.object.get("cap_reached") orelse return error.TestExpectedEqual) {
         .bool => |value| value,
         else => return error.TestExpectedEqual,
     };
     // The organization's first lookups each UTC day are answered with every
-    // field, and the lookups past them with the basics, which leave out
-    // `is_vpn`: which half a run sees depends on how many lookups the other
-    // runs have made that day.
-    try std.testing.expectEqual(!expired, fixture.has("is_hosting"));
-    try std.testing.expectEqual(!expired, fixture.has("is_vpn"));
-    if (expired) {
-        try std.testing.expect(!fixture.lookup.value.is_vpn);
+    // field, and the lookups past them raise `quota_exceeded` with the basics,
+    // which leave out `is_vpn`: which half a run sees depends on how many
+    // lookups the other runs have made that day.
+    try std.testing.expectEqual(!capped, fixture.has("is_hosting"));
+    try std.testing.expectEqual(!capped, fixture.has("is_vpn"));
+    try std.testing.expectEqual(capped, fixture.basics());
+    if (capped) {
+        try std.testing.expectEqual(@as(?bool, null), fixture.lookup.value.is_vpn);
+        try std.testing.expectEqual(@as(?bool, true), fixture.lookup.value.cap_reached);
+    } else {
+        try std.testing.expectEqual(@as(?bool, false), fixture.lookup.value.cap_reached);
     }
 }
 
@@ -143,17 +152,28 @@ test "a free-plan key's batch of one is answered" {
     var batch = try rung.client.lookupBatch(&.{staging.probe}, .{});
     defer batch.deinit();
 
-    switch (batch.get(staging.probe).?) {
-        .ok => {},
-        .failed => return error.TestExpectedEqual,
-    }
-    // Read off the wire: the published library may predate trial_expired.
+    // Past the day's full answers the entry is that address's `quota_exceeded`,
+    // carrying the basics.
+    const capped = switch (batch.get(staging.probe).?) {
+        .ok => false,
+        .failed => |failure| blk: {
+            try std.testing.expectEqual(error.QuotaExceeded, failure.err);
+            try std.testing.expectEqual(@as(?u16, 200), failure.diagnostics.status);
+            const answer = failure.diagnostics.result orelse return error.TestExpectedEqual;
+            try std.testing.expectEqual(@as(?bool, true), answer.value.cap_reached);
+            break :blk true;
+        },
+    };
+    // Read off the wire, which says the same: `cap_reached` is on every answer
+    // to a key.
     const body = rung.proxy.body("/batch") orelse return error.TestExpectedEqual;
     const parsed = try std.json.parseFromSlice(std.json.Value, gpa, body, .{});
     defer parsed.deinit();
     const results = parsed.value.object.get("results") orelse return error.TestExpectedEqual;
     const answer = results.object.get(staging.probe) orelse return error.TestExpectedEqual;
-    try std.testing.expect(answer.object.get("trial_expired").? == .bool);
+    const flag = answer.object.get("cap_reached") orelse return error.TestExpectedEqual;
+    try std.testing.expect(flag == .bool);
+    try std.testing.expectEqual(capped, flag.bool);
 }
 
 test "a field a higher tier serves is absent on a lower one, never false" {
@@ -189,12 +209,6 @@ test "a field a higher tier serves is absent on a lower one, never false" {
                 if (lower.has(field)) {
                     continue;
                 }
-                // A plain member the lower answer left out reads false: it is
-                // the library's empty value for it, and `raw` has it absent.
-                if (staging.heldPlain(field)) {
-                    try std.testing.expect(!lower.lookup.value.is_vpn);
-                    continue;
-                }
                 const held = staging.modelled(lower.lookup.value, field);
                 if (held.known and held.present) {
                     std.debug.print("{s} is not in the {t} plan, so the result must not read as a value\n", .{
@@ -217,21 +231,20 @@ test "a bogon is answered without touching the network" {
     defer result.deinit();
 
     try std.testing.expect(result.is_bogon);
-    try std.testing.expect(!result.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, false), result.value.is_vpn);
     try std.testing.expect(vpndetection.isBogon("10.0.0.1"));
     try std.testing.expect(rung.client.isBogon("10.0.0.1"));
     try std.testing.expectEqual(0, rung.proxy.seen().len);
 
     // Computed rather than served, so it carries every field whatever the plan.
-    // `ip` and `is_vpn` are plain values rather than optionals, which is why the
-    // loop only has anything to say about the other fifteen.
-    // `trial_expired`, `cap_reached` and `user_agent` are the exceptions the
-    // other way: the first two mark a free-plan key's and a paid key's served
-    // answers, the third answers a user agent sent with a served lookup, and a
-    // bogon is never served, so all three are always null here.
+    // `ip` is a plain value rather than an optional, which is why the loop has
+    // nothing to say about it.
+    // `cap_reached` and `user_agent` are the exceptions the other way: the first
+    // marks a served answer to a key, the second answers a user agent sent with
+    // a served lookup, and a bogon is never served, so both are always null
+    // here.
     inline for (std.meta.fields(vpndetection.Answer)) |field| {
-        const marker = comptime std.mem.eql(u8, field.name, "trial_expired") or
-            std.mem.eql(u8, field.name, "cap_reached") or
+        const marker = comptime std.mem.eql(u8, field.name, "cap_reached") or
             std.mem.eql(u8, field.name, "user_agent");
         if (@typeInfo(field.type) == .optional and !marker and @field(result.value, field.name) == null) {
             std.debug.print("{s} must be present on a bogon\n", .{field.name});

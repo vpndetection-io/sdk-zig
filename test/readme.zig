@@ -23,9 +23,21 @@ fn examples(gpa: std.mem.Allocator) !void {
     var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
     defer client.deinit();
 
-    const result = try client.lookup("45.83.91.1");
+    var diag: vpndetection.Diagnostics = .{};
+    defer diag.deinit();
+    const result = client.lookupWith("45.83.91.1", .{ .diagnostics = &diag }) catch |err| switch (err) {
+        error.QuotaExceeded => {
+            // Your organization's lookups with every field are used: the answer
+            // has the basics, and the diagnostics hold it. No answer is a spent
+            // allowance.
+            const basics = diag.result orelse return err;
+            std.debug.print("{s}\n", .{basics.value.asn.?.name});
+            return;
+        },
+        else => return err,
+    };
     defer result.deinit();
-    std.debug.print("{}\n", .{result.value.is_vpn});
+    std.debug.print("{?}\n", .{result.value.is_vpn});
 
     if (result.value.is_hosting) |flagged| {
         std.debug.print("{}\n", .{flagged});
@@ -41,7 +53,7 @@ fn examples(gpa: std.mem.Allocator) !void {
     defer batch.deinit();
     for (batch.keys(), batch.values()) |ip, entry| {
         switch (entry) {
-            .ok => |answer| std.debug.print("{s}: {}\n", .{ ip, answer.value.is_vpn }),
+            .ok => |answer| std.debug.print("{s}: {?}\n", .{ ip, answer.value.is_vpn }),
             .failed => |failure| std.debug.print("{s}: {s}\n", .{ ip, failure.diagnostics.message() }),
         }
     }
@@ -72,7 +84,7 @@ fn examples(gpa: std.mem.Allocator) !void {
 
     const bogon = try client.lookup("192.168.1.1");
     defer bogon.deinit();
-    std.debug.print("{} {}\n", .{ bogon.is_bogon, bogon.value.is_vpn });
+    std.debug.print("{} {?}\n", .{ bogon.is_bogon, bogon.value.is_vpn });
     std.debug.print("{} {}\n", .{ client.isBogon("10.0.0.1"), vpndetection.isBogon("8.8.8.8") });
 
     var diagnostics: vpndetection.Diagnostics = .{};
@@ -86,6 +98,20 @@ fn examples(gpa: std.mem.Allocator) !void {
         return err;
     };
     defer answer.deinit();
+
+    var capped: vpndetection.Diagnostics = .{};
+    defer capped.deinit();
+    if (client.lookupWith("45.83.91.1", .{ .diagnostics = &capped })) |full| {
+        full.deinit();
+    } else |err| switch (err) {
+        error.QuotaExceeded => if (capped.result) |basics| {
+            std.debug.print("{?}\n", .{basics.value.cap_reached}); // true: the basics, with no is_vpn
+        },
+        else => return err,
+    }
+    if (result.value.is_vpn) |flagged| {
+        std.debug.print("{}\n", .{flagged});
+    }
 
     var bounded = try vpndetection.Client.init(gpa, threaded.io(), .{ .timeout = .fromSeconds(10) });
     defer bounded.deinit();

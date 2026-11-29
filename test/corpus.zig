@@ -107,6 +107,16 @@ pub const LookupExpect = struct {
     present: std.json.ArrayHashMap(bool) = .{},
     absent: []const []const u8 = &.{},
     emptyPresent: []const []const u8 = &.{},
+    /// What the call fails with instead of answering, its `result` the answer.
+    raises: ?Raises = null,
+    /// Held members, by dotted path (`is_vpn`, `asn.type`), the answer leaves out.
+    heldAbsent: []const []const u8 = &.{},
+};
+
+pub const Raises = struct {
+    kind: []const u8,
+    retryable: bool,
+    status: u16,
 };
 
 /// Where `members` reads: the bogon answer, or one lookup case's `expect`.
@@ -127,7 +137,7 @@ pub fn members(arena: Allocator, of: Expectation) !std.json.ObjectMap {
         },
         .lookup => |index| .{
             whole.object.get("lookup").?.array.items[index].object.get("expect").?.object,
-            &.{ "ip", "isBogon", "present", "absent", "emptyPresent" },
+            &.{ "ip", "isBogon", "present", "absent", "emptyPresent", "raises", "heldAbsent" },
         },
     };
     var beyond = try object.clone(arena);
@@ -221,6 +231,9 @@ pub const BatchCase = struct {
     why: ?[]const u8 = null,
     input: []const []const u8,
     repeat: ?u32 = null,
+    /// The body each address is served, by address; the others are routed as
+    /// the suite's default answer.
+    served: ?std.json.Value = null,
     expect: BatchExpect,
 };
 
@@ -232,6 +245,12 @@ pub const BatchExpect = struct {
     keyCount: ?usize = null,
     /// Address to the corpus's spelling of an error kind, as a JSON object.
     errorKinds: ?std.json.Value = null,
+    errorRetryable: ?std.json.Value = null,
+    errorStatus: ?std.json.Value = null,
+    /// Address to the `ip` of the answer its error carries as `result`.
+    errorResultIp: ?std.json.Value = null,
+    everyCallRaises: ?bool = null,
+    maxTtlSeconds: ?u64 = null,
 };
 
 pub const Bogons = struct {
@@ -435,23 +454,24 @@ pub fn member(answer: Answer, name: []const u8) Member {
     return .unknown;
 }
 
-/// Whether `name` is a member `Answer` holds as a plain value rather than an
-/// optional, as `is_vpn` is: one the wire may leave out while the answer reads it
-/// as the type's empty value, `false`, and `Lookup.raw` is what says it was left
-/// out. The corpus lists such a member under `absent` all the same.
-pub fn isHeld(name: []const u8) bool {
-    inline for (comptime std.meta.fieldNames(Answer)) |field_name| {
-        if (std.mem.eql(u8, field_name, name)) {
-            return @typeInfo(@FieldType(Answer, field_name)) == .bool;
-        }
+/// What a held member of an answer is, by dotted path: `is_vpn` or `asn.type`.
+/// Absent when the answer leaves it out, so a member typed as a plain value,
+/// whose zero is `false` or an empty string, is never absent.
+pub fn held(answer: Answer, path: []const u8) Member {
+    if (std.mem.eql(u8, path, "is_vpn")) {
+        return stateOf(@TypeOf(answer.is_vpn), answer.is_vpn);
     }
-    return false;
+    if (std.mem.eql(u8, path, "asn.type")) {
+        const asn = answer.asn orelse return .absent;
+        return stateOf(@TypeOf(asn.type), asn.type);
+    }
+    std.debug.panic("the corpus holds {s} absent, which this suite does not know", .{path});
 }
 
-/// Whether the served body `raw` carries the member `name` at all.
-pub fn carries(arena: Allocator, raw: []const u8, name: []const u8) !bool {
+/// Whether the served body `raw` carries the member at the dotted `path` at all.
+pub fn carries(arena: Allocator, raw: []const u8, path: []const u8) !bool {
     const whole = try std.json.parseFromSliceLeaky(std.json.Value, arena, raw, .{});
-    return whole.object.contains(name);
+    return at(whole, path) != null;
 }
 
 fn stateOf(comptime T: type, value: T) Member {

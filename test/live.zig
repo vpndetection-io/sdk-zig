@@ -23,22 +23,22 @@ test "live lookup" {
 
     const vpn = try client.lookup("45.83.91.1");
     defer vpn.deinit();
-    std.debug.print("45.83.91.1: is_vpn={} is_bogon={} is_hosting={?} vpn={?}\n", .{
+    std.debug.print("45.83.91.1: is_vpn={?} is_bogon={} is_hosting={?} vpn={?}\n", .{
         vpn.value.is_vpn,
         vpn.is_bogon,
         vpn.value.is_hosting,
         vpn.value.vpn,
     });
-    try std.testing.expect(vpn.value.is_vpn);
+    try std.testing.expect(vpn.value.is_vpn orelse false);
 
     const clean = try client.lookup("1.1.1.1");
     defer clean.deinit();
-    std.debug.print("1.1.1.1: is_vpn={} is_bogon={} is_hosting={?}\n", .{
+    std.debug.print("1.1.1.1: is_vpn={?} is_bogon={} is_hosting={?}\n", .{
         clean.value.is_vpn,
         clean.is_bogon,
         clean.value.is_hosting,
     });
-    try std.testing.expect(!clean.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, false), clean.value.is_vpn);
 
     if (key == null) {
         // The one assertion a stub cannot make honestly: an answer without a key
@@ -48,7 +48,7 @@ test "live lookup" {
 
     const private = try client.lookup("192.168.1.1");
     defer private.deinit();
-    std.debug.print("192.168.1.1: is_bogon={} is_vpn={} (answered locally)\n", .{
+    std.debug.print("192.168.1.1: is_bogon={} is_vpn={?} (answered locally)\n", .{
         private.is_bogon,
         private.value.is_vpn,
     });

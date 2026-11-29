@@ -21,17 +21,20 @@ const Allocator = std.mem.Allocator;
 /// above it is false. A populated one always carries every one of its keys,
 /// empty values included.
 ///
+/// An answer that carries `cap_reached: true` is never returned by a lookup: the
+/// call fails with `error.QuotaExceeded` and the answer, typed as this, is in
+/// `Diagnostics.result`.
+///
 /// Mirrors `components.schemas.LookupResponse` in spec/openapi.yaml. Field names
 /// are the wire names, so `std.json` matches them without a rename table, and a
 /// spec change is picked up by editing this struct.
 pub const Answer = struct {
     ip: []const u8,
     is_bogon: ?bool = null,
-    /// Whether the address is a VPN's. Absent from a free key's answer past its
-    /// organization's full answers for the day, when `trial_expired` is true: it
-    /// reads `false` then, which means "not in this answer", never "not a VPN",
-    /// and `Lookup.raw` tells a `false` the API served from one it left out.
-    is_vpn: bool = false,
+    /// Whether the address is a VPN's. Null when the answer leaves it out, as a
+    /// capped answer does (`cap_reached` is true): that means "not in this
+    /// answer", never "not a VPN".
+    is_vpn: ?bool = null,
     is_hosting: ?bool = null,
     is_relay: ?bool = null,
     is_tor: ?bool = null,
@@ -89,13 +92,12 @@ pub const Answer = struct {
     hostname: ?[]const u8 = null,
     /// Where to report abuse from the address, on a paid plan.
     abuse: ?AbuseContact = null,
-    /// On answers to a key on the free plan only: false while the answer has
-    /// every field, true once your organization's full answers for the UTC day
-    /// are used up and the answer has the basics, without `is_vpn`.
-    trial_expired: ?bool = null,
-    /// On answers to a key on a paid plan only: false while the answer has every
-    /// field, true once its organization's overage cap is reached and the answer
-    /// has the basics and `is_vpn`. Lookups answered past the cap are not billed.
+    /// On every answer to a key: false while the answer has every field, true
+    /// once its organization's allowance is used (a free key's full answers for
+    /// the UTC day, or a paid key's quota or overage cap) and the answer has the
+    /// basics, without `is_vpn`. A paid key's lookups answered past it are not
+    /// billed. A lookup raises `error.QuotaExceeded` for a true one, so a
+    /// returned answer's is false or null (no key).
     cap_reached: ?bool = null,
 };
 
@@ -349,10 +351,9 @@ pub const Asn = struct {
     name: []const u8,
     /// The AS operator's own registrable domain.
     domain: []const u8,
-    /// `isp`, `hosting`, `education`, `government` or `business`. On a paid
-    /// plan: an answer on the free plan leaves it out, and it reads as an empty
-    /// string, which `Lookup.raw` tells from a served one.
-    type: []const u8 = "",
+    /// `isp`, `hosting`, `education`, `government` or `business`. Null when the
+    /// answer leaves it out, as a capped answer does, and a bogon's is empty.
+    type: ?[]const u8 = null,
     /// The announced prefix covering the address, the most specific when
     /// several do.
     prefix: []const u8,
@@ -516,7 +517,7 @@ fn empty(gpa: Allocator) Allocator.Error!Lookup {
     errdefer gpa.destroy(arena);
     arena.* = .init(gpa);
     return .{
-        .value = .{ .ip = "", .is_vpn = false },
+        .value = .{ .ip = "" },
         .raw = "",
         .is_bogon = false,
         .arena = arena,
@@ -542,7 +543,7 @@ test "an absent flag is null and a served false flag is false" {
     const free_tier = try parseServed(std.testing.allocator, "{\"ip\":\"1.1.1.1\",\"is_vpn\":false}");
     defer free_tier.deinit();
     try std.testing.expectEqualStrings("1.1.1.1", free_tier.value.ip);
-    try std.testing.expectEqual(false, free_tier.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, false), free_tier.value.is_vpn);
     try std.testing.expectEqual(@as(?bool, null), free_tier.value.is_hosting);
     try std.testing.expectEqual(false, free_tier.value.is_hosting orelse false);
 
@@ -571,7 +572,7 @@ test "an unknown field does not fail the answer" {
         "{\"ip\":\"1.1.1.1\",\"is_vpn\":true,\"is_quantum\":true}",
     );
     defer lookup.deinit();
-    try std.testing.expectEqual(true, lookup.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, true), lookup.value.is_vpn);
 }
 
 test "a body missing a required member is malformed" {
@@ -581,17 +582,21 @@ test "a body missing a required member is malformed" {
     );
 }
 
-test "an answer without is_vpn reads it false, and an is_vpn of the wrong JSON type is still refused" {
+test "an answer without is_vpn reads it null, and an is_vpn of the wrong JSON type is still refused" {
     const gpa = std.testing.allocator;
-    const without = try parseServed(gpa, "{\"ip\":\"1.1.1.1\",\"trial_expired\":true}");
+    const without = try parseServed(gpa, "{\"ip\":\"1.1.1.1\",\"cap_reached\":true}");
     defer without.deinit();
-    try std.testing.expectEqual(false, without.value.is_vpn);
-    try std.testing.expectEqual(@as(?bool, true), without.value.trial_expired);
+    try std.testing.expectEqual(@as(?bool, null), without.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, true), without.value.cap_reached);
     try std.testing.expect(std.mem.indexOf(u8, without.raw, "is_vpn") == null);
 
     const served = try parseServed(gpa, "{\"ip\":\"1.1.1.1\",\"is_vpn\":true}");
     defer served.deinit();
-    try std.testing.expectEqual(true, served.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, true), served.value.is_vpn);
+
+    const no = try parseServed(gpa, "{\"ip\":\"1.1.1.1\",\"is_vpn\":false}");
+    defer no.deinit();
+    try std.testing.expectEqual(@as(?bool, false), no.value.is_vpn);
 
     inline for (.{ "null", "\"false\"", "0", "[]" }) |bad| {
         try std.testing.expectError(
@@ -601,19 +606,19 @@ test "an answer without is_vpn reads it false, and an is_vpn of the wrong JSON t
     }
 }
 
-test "an answer without asn.type reads it empty, and a type of the wrong JSON type is still refused" {
+test "an answer without asn.type reads it null, and a type of the wrong JSON type is still refused" {
     const gpa = std.testing.allocator;
     const base = "{\"ip\":\"1.1.1.1\",\"is_vpn\":false,\"asn\":{\"asn\":5,\"name\":\"n\",\"domain\":\"d\",\"prefix\":\"p\",\"country\":\"US\",\"rpki_status\":\"valid\"}}";
     const without = try parseServed(gpa, base);
     defer without.deinit();
-    try std.testing.expectEqualStrings("", without.value.asn.?.type);
+    try std.testing.expectEqual(@as(?[]const u8, null), without.value.asn.?.type);
     try std.testing.expectEqualStrings("n", without.value.asn.?.name);
 
     const served = try std.mem.replaceOwned(u8, gpa, base, "\"prefix\"", "\"type\":\"isp\",\"prefix\"");
     defer gpa.free(served);
     const with = try parseServed(gpa, served);
     defer with.deinit();
-    try std.testing.expectEqualStrings("isp", with.value.asn.?.type);
+    try std.testing.expectEqualStrings("isp", with.value.asn.?.type.?);
 
     inline for (.{ "null", "7", "true", "{}" }) |bad| {
         const body = try std.mem.replaceOwned(u8, gpa, base, "\"prefix\"", "\"type\":" ++ bad ++ ",\"prefix\"");
@@ -622,6 +627,7 @@ test "an answer without asn.type reads it empty, and a type of the wrong JSON ty
     }
 }
 
-test "a vpn detail has no method" {
+test "the answer has no trial_expired and a vpn detail has no method" {
+    try std.testing.expect(!@hasField(Answer, "trial_expired"));
     try std.testing.expect(!@hasField(VpnDetail, "method"));
 }
