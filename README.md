@@ -24,7 +24,7 @@ Requires Zig **0.16.0**, **0.17.0** or **0.17.1**. Zig is pre-1.0 and its standa
 
 ## Usage
 
-**No API key needed to start.** Unlimited, the free plan, answers `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname`, `location` and `asn`, the AS's country and RPKI status included, with no daily or monthly cap, with a key or without one. `is_bot` and the AS's `type` are a paid plan's, or the trial's.
+**No API key needed to start.** Lookups need no API key to try: the free plan answers each address's first lookups of the day without one. A free API key answers your organization's first lookups each day with every field, and the basics with no cap. The Data plan answers every field on every lookup. The free plan's answer holds `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname`, `location` and `asn`, the AS's country and RPKI status included, bar `is_vpn` on a free key's answer past the day's full answers; `is_bot` and the AS's `type` come with every field, on a paid plan or a free key's full answers.
 
 ```zig
 const std = @import("std");
@@ -79,7 +79,7 @@ The blanks around a key, a file's trailing newline among them, are dropped, and 
 
 ### The visitor's user agent
 
-Pass the `User-Agent` header of the request you are deciding on, and with every field (a paid plan or the trial) the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
+Pass the `User-Agent` header of the request you are deciding on, and with every field (a paid plan, or a free key's full answers) the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
 
 ```zig
 const result = try client.lookupWith("66.249.66.1", .{ .user_agent = request_user_agent });
@@ -125,7 +125,7 @@ std.debug.print("{s}\n", .{acct.value.plan.key});        // data_4, what to comp
 std.debug.print("{d}\n", .{acct.value.usage.requests});  // 580
 ```
 
-Usage counts against the anniversary of your subscription on a paid plan, not the calendar month and not the billing period, and against its trial on the free plan; it is the same number a lookup is gated on. `hard_limit` is `null` on an uncapped plan, which is not the same as zero.
+Usage counts against the anniversary of your subscription on a paid plan, not the calendar month and not the billing period, and against the UTC day's lookups answered with every field on the free plan; it is the same number a lookup is gated on. `hard_limit` is `null` on an uncapped plan, which is not the same as zero.
 
 Both are yours to free, like everything else the client hands back. `myIpWith` and `myEntitlementWith` take this call's own retry budget and a `Diagnostics`.
 
@@ -330,12 +330,12 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-Unlimited leaves out `is_hosting`, `is_cdn`, the four proxy flags and the carrier, satellite, SSH, SMTP, web, DNS resolver and BitTorrent flags, of the detail behind each flag it answers only Tor's and relay's, and it leaves out `is_bot`, `bot`, the AS's `type`, `company`, `abuse` and the finer `location` members, such as `city`; a free-plan key's answer carries `trial_expired`, true once its trial is spent, and a paid key's carries `cap_reached`, true once its organization's overage cap is reached and the answer has Unlimited's; `user_agent` is there only when the lookup sent one, with every field. Every field beyond `ip` and `is_vpn` is optional, because your key decides which of them the API sends, bar the AS's `type`: it stays a plain string and reads empty when the answer leaves it out, so `result.raw` is what shows whether it carried one. `null` means "not in your plan", not "checked, and no".
+The free plan leaves out `is_hosting`, `is_cdn`, the four proxy flags and the carrier, satellite, SSH, SMTP, web, DNS resolver and BitTorrent flags, of the detail behind each flag it answers only Tor's and relay's, and it leaves out `is_bot`, `bot`, the AS's `type`, `company`, `abuse` and the finer `location` members, such as `city`; a free-plan key's answer carries `trial_expired`, true once your organization's full answers for the UTC day are used up, and a paid key's carries `cap_reached`, true once its organization's overage cap is reached and the answer has the basics and `is_vpn`; `user_agent` is there only when the lookup sent one, with every field. Every field beyond `ip` is optional, because your key decides which of them the API sends, bar two: `is_vpn` stays a plain `bool` and the AS's `type` a plain string, reading `false` and empty when the answer leaves them out, so `result.raw` is what shows whether it carried one. `is_vpn` is absent from a free key's answer past its organization's full answers for the day, when `trial_expired` is true: a `false` then means "not in this answer", never "not a VPN". `null` means "not in your plan", not "checked, and no".
 
 ```zig
 const hosting = result.value.is_hosting orelse false; // when you only want the flag
-if (result.value.is_hosting == null) { ... }          // on Unlimited: not in your plan
-if (result.value.trial_expired == true) { ... }      // a free-plan key's trial is spent
+if (result.value.is_hosting == null) { ... }          // on the free plan: not in your plan
+if (result.value.trial_expired == true) { ... }      // a free-plan key past the day's full answers: no is_vpn
 if (result.value.cap_reached == true) { ... }        // a paid key past its overage cap
 ```
 

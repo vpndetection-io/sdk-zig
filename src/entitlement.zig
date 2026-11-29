@@ -34,7 +34,7 @@ pub const EntitlementPlan = struct {
     /// or reused: `free` for the free plan, or a paid plan's key, e.g. `data_4`.
     /// Compare against this, and show `name`.
     key: []const u8,
-    /// The plan's name as the site and console show it: `Unlimited` for the
+    /// The plan's name as the site and console show it: `Free` for the
     /// free plan. Show this rather than a name built from `key`, since a plan's
     /// name can change and its key never does. Every answer carries it; the
     /// default only lets you build a plan by hand.

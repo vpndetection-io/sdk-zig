@@ -33,9 +33,11 @@ pub const CacheOptions = struct {
 };
 
 pub const Options = struct {
-    /// Without one a lookup is on Unlimited, the free plan: `ip`, `is_vpn`, the
-    /// Tor and relay members, `is_anycast`, `hostname`, `location` and `asn`,
-    /// with no daily or monthly cap. A batch needs a key on a paid plan.
+    /// Lookups need no API key to try: the free plan answers each address's first
+    /// lookups of the day without one, with `ip`, `is_vpn`, the Tor and relay
+    /// members, `is_anycast`, `hostname`, `location` and `asn`. A free API key
+    /// answers your organization's first lookups each day with every field, and
+    /// the basics with no cap. A batch needs a key on a paid plan.
     api_key: ?[]const u8 = null,
     base_url: []const u8 = default_base_url,
     /// Null disables caching, so every lookup of a non-bogon address is served.
@@ -73,14 +75,15 @@ pub const CallOptions = struct {
     /// `error.BadRequest` and status 410, sent once.
     build: ?[]const u8 = null,
     /// The `User-Agent` header of the request you are deciding on, sent as
-    /// `user_agent`. With every field, on a paid plan or the trial, the answer
-    /// then carries `user_agent`: the agent it names, and whether the address
-    /// bears that out. Read by `lookupWith` and `myIpWith`; `myEntitlementWith`
-    /// refuses one with `error.BadRequest` before anything is sent. Empty is
-    /// none; a longer one than the API reads (1024 bytes) is still sent, and
-    /// the API reads its start. A lookup's answer is cached and shared on the
-    /// address and this agent together, apart from the address's plain answer
-    /// and from another agent's. A bogon is answered locally and carries none.
+    /// `user_agent`. With every field, on a paid plan or a free key's full
+    /// answers, the answer then carries `user_agent`: the agent it names, and
+    /// whether the address bears that out. Read by `lookupWith` and `myIpWith`;
+    /// `myEntitlementWith` refuses one with `error.BadRequest` before anything
+    /// is sent. Empty is none; a longer one than the API reads (1024 bytes) is
+    /// still sent, and the API reads its start. A lookup's answer is cached and
+    /// shared on the address and this agent together, apart from the address's
+    /// plain answer and from another agent's. A bogon is answered locally and
+    /// carries none.
     user_agent: ?[]const u8 = null,
 };
 
@@ -373,8 +376,8 @@ pub const Client = struct {
     ///
     /// Usage counts against the ALLOWANCE WINDOW - on a paid plan the
     /// anniversary of the subscription, not the calendar month and not the
-    /// billing period, and on the free plan its trial of every field - and it
-    /// is the same number a lookup is gated on.
+    /// billing period, and on the free plan the UTC day's lookups answered with
+    /// every field - and it is the same number a lookup is gated on.
     ///
     /// Deliberately NOT cached: the whole point is what has been spent, and a
     /// cached answer is a wrong one within seconds of the next request.

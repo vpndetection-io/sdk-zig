@@ -216,13 +216,14 @@ pub const Cache = struct {
         self.store(io, key, body);
     }
 
-    /// The longest a spent trial's or a reached cap's answer is held.
+    /// The longest a free key's basics or a reached cap's answer is held.
     pub const reduced_ttl: Io.Duration = .fromSeconds(60);
 
     /// How long `body` stays: the time to live, or at most a minute for an answer
     /// marked `trial_expired` or `cap_reached`, which can change as soon as the
-    /// organization's trial, plan or cap does. Still cached, so a busy process
-    /// past its trial does not send every repeat of an address to the API.
+    /// organization's plan or cap does, or the UTC day turns. Still cached, so a
+    /// busy process past the day's full answers does not send every repeat of an
+    /// address to the API.
     fn lifeOf(self: *const Cache, body: []const u8) Io.Duration {
         if (!isReduced(self.gpa, body)) return self.ttl;
         return if (self.ttl.nanoseconds < reduced_ttl.nanoseconds) self.ttl else reduced_ttl;
@@ -276,7 +277,7 @@ pub const Cache = struct {
     }
 };
 
-/// Whether a served body is a spent trial's or a reached cap's answer. Only an
+/// Whether a served body is a free key's basics or a reached cap's answer. Only an
 /// answer already read reaches the cache, so one this cannot read is held as
 /// any other, for the time to live.
 fn isReduced(gpa: Allocator, body: []const u8) bool {
@@ -286,7 +287,7 @@ fn isReduced(gpa: Allocator, body: []const u8) bool {
     return (parsed.value.trial_expired orelse false) or (parsed.value.cap_reached orelse false);
 }
 
-test "a spent trial's or a reached cap's answer stays a minute at most" {
+test "a free key's basics or a reached cap's answer stays a minute at most" {
     const gpa = std.testing.allocator;
     var threaded: Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
