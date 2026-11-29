@@ -108,9 +108,6 @@ pub const VpnDetail = struct {
     provider_name: ?[]const u8 = null,
     last_seen: ?[]const u8 = null,
     confidence: ?[]const u8 = null,
-    /// Deprecated: no plan is answered with it since 2026-10-20, so it is
-    /// always null; read `confidence` instead. It goes in the next major.
-    method: ?[]const u8 = null,
 };
 
 /// The shared detail shape for the hosting, relay, tor and cdn datasets.
@@ -623,4 +620,8 @@ test "an answer without asn.type reads it empty, and a type of the wrong JSON ty
         defer gpa.free(body);
         try std.testing.expectError(error.Malformed, parseServed(gpa, body));
     }
+}
+
+test "a vpn detail has no method" {
+    try std.testing.expect(!@hasField(VpnDetail, "method"));
 }
