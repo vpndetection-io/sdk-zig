@@ -2,10 +2,11 @@
 //! API: anonymity detection covering VPNs, residential proxies, Tor nodes,
 //! hosting servers, CDNs and relays.
 //!
-//! Start with `Client.init` and `Client.lookup`. No API key is needed: without
-//! one a lookup is on Unlimited, the free plan, answering `ip`, `is_vpn`, the
-//! Tor and relay members, `location` and `asn` with no daily or monthly cap. A
-//! batch needs a paid plan.
+//! Start with `Client.init` and `Client.lookup`. Lookups need no API key to try:
+//! the free plan answers each address's first lookups of the day without one,
+//! with `ip`, `is_vpn`, the Tor and relay members, `location` and `asn`. A free
+//! API key answers your organization's first lookups each day with every field,
+//! and the basics with no cap. A batch needs a paid plan.
 //!
 //! ```
 //! var threaded: std.Io.Threaded = .init(gpa, .{});
@@ -25,7 +26,10 @@
 //! which of them the API sends. `null` means "not in your plan", which is a
 //! different answer from `false`. Read the optional itself wherever that
 //! matters, or `orelse false` when all you want to know is whether an address
-//! is flagged.
+//! is flagged. `is_vpn` stays a plain `bool`: a free key's answer past its
+//! organization's full answers for the day leaves it out, and it reads `false`
+//! then, meaning "not in this answer", never "not a VPN". `Lookup.raw` tells
+//! the two apart, and `trial_expired` is true on such an answer.
 //!
 //! # Memory
 //!

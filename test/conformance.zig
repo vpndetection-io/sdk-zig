@@ -151,6 +151,20 @@ test "a lookup preserves absent versus false across every plan shape" {
             };
         }
         for (case.expect.absent) |name| {
+            // A member held as a plain value reads false, and is among the
+            // members the wire left out: `raw` is what shows it.
+            if (corpus.isHeld(name)) {
+                std.testing.expectEqual(corpus.Member{ .flag = false }, corpus.member(result.value, name)) catch |err| {
+                    std.debug.print("{s}: {s} must read false\n", .{ case.name, name });
+                    return err;
+                };
+                const carried = try corpus.carries(arena.allocator(), result.raw, name);
+                std.testing.expect(!carried) catch |err| {
+                    std.debug.print("{s}: {s} must be left out of the answer\n", .{ case.name, name });
+                    return err;
+                };
+                continue;
+            }
             std.testing.expectEqual(corpus.Member.absent, corpus.member(result.value, name)) catch |err| {
                 std.debug.print("{s}: {s} must be ABSENT\n", .{ case.name, name });
                 return err;

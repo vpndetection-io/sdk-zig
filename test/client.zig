@@ -158,6 +158,53 @@ test "a spent quota is never retried" {
     try std.testing.expectEqual(1, harness.stub.callCount());
 }
 
+// A lookup with no key past its address's lookups for the day is a 429 without
+// `Retry-After`, on the address lookup and on a batch of that one address alike:
+// sent once whatever the retries, `quota_exceeded`, and the API's own words kept
+// for the caller, which names the free key that answers on.
+const day_spent_message = "lookups without an API key are used up for today; a free key answers on: https://app.vpndetection.io/auth/signup";
+const day_spent_body = "{\"error\":\"" ++ day_spent_message ++ "\"}";
+
+test "a keyless lookup past the day's allowance is sent once and keeps the API's message" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/9.9.9.9", .{ .status = 429, .body = day_spent_body });
+
+    var client = try harness.client(.{ .cache = null, .retries = 5 });
+    defer client.deinit();
+    var diagnostics: vpndetection.Diagnostics = .{};
+    const err = client.lookupWith("9.9.9.9", .{ .diagnostics = &diagnostics });
+    try std.testing.expectError(error.QuotaExceeded, err);
+    try std.testing.expectEqual(1, harness.stub.callCount());
+    try std.testing.expectEqualStrings(day_spent_message, diagnostics.message());
+    try std.testing.expectEqual(@as(?u16, 429), diagnostics.status);
+    try std.testing.expectEqual(@as(?u64, null), diagnostics.retry_after_s);
+    try std.testing.expect(!vpndetection.isRetryable(error.QuotaExceeded));
+    try std.testing.expectEqualStrings("quota_exceeded", vpndetection.kindName(error.QuotaExceeded));
+}
+
+test "a keyless batch past the day's allowance is sent once and keeps the API's message" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/batch", .{ .status = 429, .body = day_spent_body, .verbatim = true });
+
+    var client = try harness.client(.{ .cache = null, .retries = 5 });
+    defer client.deinit();
+    var batch = try client.lookupBatch(&.{"9.9.9.9"}, .{});
+    defer batch.deinit();
+    try std.testing.expectEqual(1, harness.stub.callCount());
+    const failure = switch (batch.get("9.9.9.9").?) {
+        .ok => return error.TestUnexpectedResult,
+        .failed => |failed| failed,
+    };
+    try std.testing.expectEqual(error.QuotaExceeded, failure.err);
+    try std.testing.expectEqualStrings(day_spent_message, failure.diagnostics.message());
+    try std.testing.expectEqual(@as(?u16, 429), failure.diagnostics.status);
+    try std.testing.expectEqual(@as(?u64, null), failure.diagnostics.retry_after_s);
+}
+
 test "a rate limit is retried after the server supplied wait" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
@@ -1139,6 +1186,8 @@ const wrong_answers = [_]Case{
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"num_ports\":2", .to = "\"num_ports\":\"2\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"asn\":5", .to = "\"asn\":\"5\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_vpn\":true", .to = "\"is_vpn\":\"false\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_vpn\":true", .to = "\"is_vpn\":null" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_vpn\":true", .to = "\"is_vpn\":1" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "[\"http\"]", .to = "[null]" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"last_seen\":\"2026-10-20\",\"confidence\"", .to = "\"last_seen\":\"x\",\"confidence\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"last_seen\":\"2026-10-20\",\"confidence\"", .to = "\"last_seen\":\"tomorrow\",\"confidence\"" },
@@ -1153,6 +1202,8 @@ const wrong_answers = [_]Case{
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"type\":\"t\"", .to = "\"type\":null" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"type\":\"t\"", .to = "\"type\":7" },
     .{ .path = "/myip", .body = lookup_ok, .from = "\"type\":\"t\"", .to = "\"type\":null" },
+    .{ .path = "/myip", .body = lookup_ok, .from = "\"is_vpn\":true", .to = "\"is_vpn\":null" },
+    .{ .path = "/myip", .body = lookup_ok, .from = "\"is_vpn\":true", .to = "\"is_vpn\":\"true\"" },
     .{ .path = "/myip", .body = lookup_ok, .from = "\"hits\":3", .to = "\"hits\":\"3\"" },
     .{ .path = "/myip", .body = lookup_ok, .from = "\"rpki_status\":\"valid\"", .to = "\"rpki_status\":null" },
     .{ .path = "/myip", .body = lookup_ok, .from = "\"last_seen\":\"2026-10-20\",\"confidence\"", .to = "\"last_seen\":\"x\",\"confidence\"" },
@@ -1297,10 +1348,10 @@ test "a batch entry with a member of the wrong type, a malformed date or a requi
     try std.testing.expect(batch.get("9.9.9.9").? == .ok);
 }
 
-// Spec 2026.11.26: `is_bot` and the AS's `type` are a paid plan's, so a keyless
-// answer carries neither. `type` keeps its string type and reads empty, `is_bot`
-// reads null, and the body it came from still shows the wire left them out.
-const unlimited_answer =
+// `is_bot` and the AS's `type` are a paid plan's, so a keyless answer carries
+// neither. `type` keeps its string type and reads empty, `is_bot` reads null, and
+// the body it came from still shows the wire left them out.
+const free_answer =
     \\{"ip":"1.1.1.1","is_bogon":false,"is_vpn":false,"is_relay":false,"is_tor":false,"is_anycast":true,
     \\"relay":{},"tor":{},"location":{"continent":"OC","continent_name":"Oceania","country":"AU","country_name":"Australia",
     \\"timezone":"Australia/Sydney","currency_code":"AUD","currency_name":"Australian Dollar","currency_symbol":"$",
@@ -1321,8 +1372,8 @@ test "a keyless answer without is_bot and the AS's type is read, from the wire a
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
-    try harness.stub.route("/1.1.1.1", .{ .body = unlimited_answer });
-    try harness.stub.route("/myip", .{ .body = unlimited_answer });
+    try harness.stub.route("/1.1.1.1", .{ .body = free_answer });
+    try harness.stub.route("/myip", .{ .body = free_answer });
 
     var client = try harness.client(.{});
     defer client.deinit();
@@ -1347,7 +1398,7 @@ test "an answer that carries the AS's type and is_bot reads them as served" {
     const body = try std.mem.replaceOwned(
         u8,
         harness.stub.arena.allocator(),
-        unlimited_answer,
+        free_answer,
         "\"domain\":\"cloudflare.com\",",
         "\"domain\":\"cloudflare.com\",\"type\":\"hosting\",",
     );
@@ -1376,6 +1427,98 @@ test "a batch entry without the AS's type is read, and one with a null type fail
     defer batch.deinit();
 
     try std.testing.expectEqualStrings("", batch.get("1.1.1.1").?.ok.value.asn.?.type);
+    switch (batch.get("8.8.8.8").?) {
+        .ok => return error.TestUnexpectedResult,
+        .failed => |failure| try std.testing.expectEqual(error.ServerError, failure.err),
+    }
+}
+
+// A free-plan key past its organization's full answers for the day gets the
+// basics: no `is_vpn`, no AS `type`, and `trial_expired` true. `is_vpn` stays a
+// plain bool and reads false, and `Lookup.raw` is what shows the wire left it
+// out, as it does for the AS's `type`.
+const basics_answer =
+    \\{"ip":"1.1.1.1","is_bogon":false,"is_relay":false,"is_tor":false,"is_anycast":true,
+    \\"relay":{},"tor":{},"location":{"continent":"OC","continent_name":"Oceania","country":"AU","country_name":"Australia",
+    \\"timezone":"Australia/Sydney","currency_code":"AUD","currency_name":"Australian Dollar","currency_symbol":"$",
+    \\"flag_emoji":"x","flag_unicode":"U+1F1E6"},
+    \\"asn":{"asn":13335,"name":"Cloudflare, Inc.","domain":"cloudflare.com","prefix":"1.1.1.0/24","country":"US","rpki_status":"valid"},
+    \\"hostname":"one.one.one.one","trial_expired":true}
+;
+
+fn expectBasics(answer: vpndetection.Lookup) !void {
+    try std.testing.expectEqual(false, answer.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, true), answer.value.trial_expired);
+    try std.testing.expectEqual(@as(?bool, false), answer.value.is_relay);
+    try std.testing.expectEqualStrings("Cloudflare, Inc.", answer.value.asn.?.name);
+    try std.testing.expectEqualStrings("", answer.value.asn.?.type);
+    try std.testing.expect(std.mem.indexOf(u8, answer.raw, "is_vpn") == null);
+}
+
+test "a free key's basics, without is_vpn, are read from the wire and from the cache, myIp included" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/1.1.1.1", .{ .body = basics_answer });
+    try harness.stub.route("/myip", .{ .body = basics_answer });
+
+    var client = try harness.client(.{ .api_key = "key" });
+    defer client.deinit();
+    const served = try client.lookup("1.1.1.1");
+    defer served.deinit();
+    try expectBasics(served);
+
+    const cached = try client.lookup("1.1.1.1");
+    defer cached.deinit();
+    try std.testing.expectEqual(1, harness.stub.callCount());
+    try expectBasics(cached);
+
+    const mine = try client.myIp();
+    defer mine.deinit();
+    try expectBasics(mine);
+}
+
+test "an answer that carries is_vpn reads it as served, and one with a null or non-boolean is_vpn is refused" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const arena = harness.stub.arena.allocator();
+    try harness.stub.route("/1.1.1.1", .{ .body = try std.mem.replaceOwned(u8, arena, basics_answer, "\"is_relay\":false,", "\"is_vpn\":true,\"is_relay\":false,") });
+
+    var client = try harness.client(.{ .api_key = "key" });
+    defer client.deinit();
+    const served = try client.lookup("1.1.1.1");
+    defer served.deinit();
+    try std.testing.expectEqual(true, served.value.is_vpn);
+    try std.testing.expect(std.mem.indexOf(u8, served.raw, "\"is_vpn\":true") != null);
+
+    for ([_][]const u8{ "null", "\"true\"", "0", "{}" }) |bad| {
+        const text = try std.fmt.allocPrint(arena, "\"is_vpn\":{s},\"is_relay\":false,", .{bad});
+        try harness.stub.route("/8.8.8.8", .{ .body = try std.mem.replaceOwned(u8, arena, basics_answer, "\"is_relay\":false,", text) });
+        try std.testing.expectError(error.ServerError, client.lookup("8.8.8.8"));
+    }
+}
+
+test "a batch entry without is_vpn is read, and one with a null is_vpn fails that address alone" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/batch", .{
+        .body = "{\"results\":{\"1.1.1.1\":{\"ip\":\"1.1.1.1\",\"trial_expired\":true}," ++
+            "\"4.4.4.4\":{\"ip\":\"4.4.4.4\",\"is_vpn\":true}," ++
+            "\"8.8.8.8\":{\"ip\":\"8.8.8.8\",\"is_vpn\":null}}}",
+        .verbatim = true,
+    });
+    var client = try harness.client(.{ .retries = 2, .api_key = "key" });
+    defer client.deinit();
+    var batch = try client.lookupBatch(&.{ "1.1.1.1", "4.4.4.4", "8.8.8.8" }, .{});
+    defer batch.deinit();
+
+    const basics = batch.get("1.1.1.1").?.ok;
+    try std.testing.expectEqual(false, basics.value.is_vpn);
+    try std.testing.expectEqual(@as(?bool, true), basics.value.trial_expired);
+    try std.testing.expect(std.mem.indexOf(u8, basics.raw, "is_vpn") == null);
+    try std.testing.expectEqual(true, batch.get("4.4.4.4").?.ok.value.is_vpn);
     switch (batch.get("8.8.8.8").?) {
         .ok => return error.TestUnexpectedResult,
         .failed => |failure| try std.testing.expectEqual(error.ServerError, failure.err),

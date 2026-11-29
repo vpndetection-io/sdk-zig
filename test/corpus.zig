@@ -435,6 +435,25 @@ pub fn member(answer: Answer, name: []const u8) Member {
     return .unknown;
 }
 
+/// Whether `name` is a member `Answer` holds as a plain value rather than an
+/// optional, as `is_vpn` is: one the wire may leave out while the answer reads it
+/// as the type's empty value, `false`, and `Lookup.raw` is what says it was left
+/// out. The corpus lists such a member under `absent` all the same.
+pub fn isHeld(name: []const u8) bool {
+    inline for (comptime std.meta.fieldNames(Answer)) |field_name| {
+        if (std.mem.eql(u8, field_name, name)) {
+            return @typeInfo(@FieldType(Answer, field_name)) == .bool;
+        }
+    }
+    return false;
+}
+
+/// Whether the served body `raw` carries the member `name` at all.
+pub fn carries(arena: Allocator, raw: []const u8, name: []const u8) !bool {
+    const whole = try std.json.parseFromSliceLeaky(std.json.Value, arena, raw, .{});
+    return whole.object.contains(name);
+}
+
 fn stateOf(comptime T: type, value: T) Member {
     return switch (@typeInfo(T)) {
         .bool => .{ .flag = value },
