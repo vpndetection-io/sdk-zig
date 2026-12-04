@@ -7,13 +7,13 @@ const lookup = @import("lookup.zig");
 /// `RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are NOT the
 /// same thing. A rate limit is the API protecting itself, carries `Retry-After`,
 /// and retrying works. A spent quota carries no such header, and retrying will
-/// not help until the window rolls over or the limit is raised. The header is
-/// the only thing that distinguishes them.
+/// not help until the quota resets. The header is the only thing that
+/// distinguishes them.
 ///
-/// `QuotaExceeded` is also what a lookup raises for an answer that carries
-/// `cap_reached: true`: your organization's lookups with every field are used
-/// and the answer has the basics. That one has status 200 and the answer in
-/// `Diagnostics.result`, so a caller who catches the error still has it.
+/// `QuotaExceeded` is also what a lookup raises for an answer whose
+/// `cap_reached` is true, a reduced answer. That one has status 200 and the
+/// answer in `Diagnostics.result`, so a caller who catches the error still has
+/// it.
 pub const Error = error{
     BadRequest,
     Unauthorized,
@@ -87,7 +87,7 @@ pub const capped_message = "the organization's lookups with every field are used
 /// read (the header also permits an HTTP date) must not turn a throttle into a
 /// spent quota.
 pub fn classify(status: u16, retry_after_present: bool) Error {
-    // Present means transient, absent means an allowance is spent. Nothing else
+    // Present means transient, absent means a quota is spent. Nothing else
     // in the response separates the two.
     if (status == 429) {
         return if (retry_after_present) error.RateLimited else error.QuotaExceeded;
@@ -116,7 +116,7 @@ pub fn classify(status: u16, retry_after_present: bool) Error {
 ///
 /// A capped answer is the one failure that also hands back a value. The call
 /// fails with `error.QuotaExceeded`, status 200, and `result` is the answer it
-/// got, with the basics: `deinit` this to free it, or the next call that takes
+/// got: `deinit` this to free it, or the next call that takes
 /// these diagnostics does. A call given none frees it itself. Every other
 /// failure leaves `result` null, so `deinit` is then a no-op.
 pub const Diagnostics = struct {
@@ -125,7 +125,7 @@ pub const Diagnostics = struct {
     /// after any other outcome. Owned by these diagnostics, never by the call.
     result: ?*const lookup.Lookup = null,
     /// How long the server asked us to wait. Null when it did not ask, which on
-    /// a 429 means an allowance is spent rather than throttled.
+    /// a 429 means a quota is spent rather than throttled.
     retry_after_s: ?u64 = null,
     message_buf: [max_message_len]u8 = undefined,
     message_len: usize = 0,

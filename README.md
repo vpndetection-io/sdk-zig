@@ -24,25 +24,24 @@ Requires Zig **0.16.0**, **0.17.0** or **0.17.1**. Zig is pre-1.0 and its standa
 
 ## Usage
 
-**No API key needed to start.** Lookups need no API key to try: the free plan answers each address's first lookups of the day without one. A free API key answers your organization's first lookups each day with every field, and the basics past them, which the library raises as `QuotaExceeded` ([below](#a-capped-answer-raises)). The Data plan answers every field on every lookup. The free plan's answer holds `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname`, `location` and `asn`, the AS's country and RPKI status included; `is_bot` and the AS's `type` come with every field, on a paid plan or a free key's full answers.
+**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io) and pass it in. A free key answers the core answer on its organization's quota: `ip`, `is_bogon`, `is_vpn`, Tor and relay detection with their detail, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup fails with `error.QuotaExceeded` until the quota resets ([below](#errors)). The Data plan answers every field, `is_bot` and the AS's `type` among them ([pricing](https://vpndetection.io/pricing)).
 
 ```zig
 const std = @import("std");
 const vpndetection = @import("vpndetection");
 
 pub fn main(init: std.process.Init) !void {
-    var client = try vpndetection.Client.init(init.gpa, init.io, .{});
+    const key = init.environ_map.get("VPNDETECTION_API_KEY");
+    var client = try vpndetection.Client.init(init.gpa, init.io, .{ .api_key = key });
     defer client.deinit();
 
     var diag: vpndetection.Diagnostics = .{};
     defer diag.deinit();
     const result = client.lookupWith("45.83.91.1", .{ .diagnostics = &diag }) catch |err| switch (err) {
         error.QuotaExceeded => {
-            // Your organization's lookups with every field are used: the answer
-            // has the basics, and the diagnostics hold it. No answer is a spent
-            // allowance.
-            const basics = diag.result orelse return err;
-            std.debug.print("{s}\n", .{basics.value.asn.?.name});
+            // Your organization's quota is spent, and stays so until the quota
+            // resets: the API answers 429 and the call is never retried.
+            std.debug.print("{s}\n", .{diag.message()});
             return;
         },
         else => return err,
@@ -55,17 +54,17 @@ pub fn main(init: std.process.Init) !void {
 }
 ```
 
-A lookup whose answer carries `cap_reached: true` fails with `error.QuotaExceeded` rather than handing you the basics as if they were the whole answer: your organization's lookups with every field are used, and nothing turns this off. It is not retried, its status is 200, and the answer is `diag.result`, so catching the error is the way to carry on. See [A capped answer raises](#a-capped-answer-raises).
+A lookup whose answer ever has `cap_reached` true fails with `error.QuotaExceeded` rather than handing you a reduced answer as if it were the whole one, and nothing turns this off. It is not retried, its status is 200, and the answer is `diag.result`, so catching the error is the way to carry on. See [A capped answer raises](#a-capped-answer-raises).
 
 The whole program is in [example/lookup.zig](example/lookup.zig); `zig build example` builds it.
 
-`init.io` is the `std.Io` implementation your program already runs on. Outside `main`, build your own:
+`init.io` is the `std.Io` implementation your program already runs on. Outside `main`, build your own, with the same `key`:
 
 ```zig
 var threaded: std.Io.Threaded = .init(gpa, .{});
 defer threaded.deinit();
 
-var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
+var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key });
 defer client.deinit();
 ```
 
@@ -73,27 +72,24 @@ defer client.deinit();
 
 Everything the client hands back is allocated with the allocator you gave `init`, and is yours to free. A `Lookup` and a `Batch` each carry a `deinit`, the catalog calls return a `std.json.Parsed` that owns its arena, and `downloadUrl` and `downloadBytes` return slices. The test suite runs under `std.testing.allocator`, so a leak fails the build.
 
-### With an API key
+### On the Data plan
 
-A paid plan answers every field: `is_bot`, `is_hosting`, `is_cdn` and the four proxy flags as well, the AS's `type`, and the provider (its ID and its name), confidence and last-seen detail behind each flag; `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, with the detail behind each (`web` is a list, one row per web service seen); `bot`, whose bot uses the address when `is_bot` is true: its operator, the bots it serves and what they do (`agents` and `categories`, lists kept in the order served), and whether the operator vouches for it (`verified`, `identity`, `verified_by`); `user_agent`, when a lookup sends the user agent of the request you are deciding on (below); the `company` using the address and its `abuse` contact; and `location` down to the city, postal code and coordinates. Its quotas differ only in how many lookups they include, and a free account tries every field. Create a key in the [console](https://app.vpndetection.io), then pass it in:
+The Data plan answers every field: `is_bot`, `is_hosting`, `is_cdn` and the four proxy flags as well, the AS's `type`, and the provider (its ID and its name), confidence and last-seen detail behind each flag; `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, with the detail behind each (`web` is a list, one row per web service seen); `bot`, whose bot uses the address when `is_bot` is true: its operator, the bots it serves and what they do (`agents` and `categories`, lists kept in the order served), and whether the operator vouches for it (`verified`, `identity`, `verified_by`); `user_agent`, when a lookup sends the user agent of the request you are deciding on (below); the `company` using the address and its `abuse` contact; and `location` down to the city, postal code and coordinates. Its quotas differ only in how many lookups they include. A lookup fails with `error.QuotaExceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([Errors](#errors)):
 
 ```zig
-var client = try vpndetection.Client.init(gpa, io, .{ .api_key = key });
-defer client.deinit();
-
 const result = try client.lookup("45.83.91.1");
 defer result.deinit();
 
 std.debug.print("{?}\n", .{result.value.is_vpn});                 // true
-std.debug.print("{}\n", .{result.value.is_hosting orelse false}); // true, on a paid plan
-std.debug.print("{s}\n", .{result.value.vpn.?.provider.?});       // nordvpn, on a paid plan
+std.debug.print("{}\n", .{result.value.is_hosting orelse false}); // true, on the Data plan
+std.debug.print("{s}\n", .{result.value.vpn.?.provider.?});       // nordvpn, on the Data plan
 ```
 
 The blanks around a key, a file's trailing newline among them, are dropped, and a key of blanks alone is no key at all. A key holding any other control character is refused: every call that would send it fails with `BadRequest` before anything leaves the client.
 
 ### The visitor's user agent
 
-Pass the `User-Agent` header of the request you are deciding on, and with every field (a paid plan, or a free key's full answers) the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
+Pass the `User-Agent` header of the request you are deciding on, and with every field (the Data plan) the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
 
 ```zig
 const result = try client.lookupWith("66.249.66.1", .{ .user_agent = request_user_agent });
@@ -126,7 +122,7 @@ defer result.deinit();
 std.debug.print("{s}\n", .{result.value.ip});   // the address we saw this call come from
 ```
 
-Same answer `lookup` would give for that address, and the same cost against your allowance. It is deliberately not cached: which address you are is the whole question, and a machine that moves between networks would otherwise be told where it used to be.
+Same answer `lookup` would give for that address, and the same cost against your organization's quota. It is deliberately not cached: which address you are is the whole question, and a machine that moves between networks would otherwise be told where it used to be.
 
 ### Your plan and usage
 
@@ -137,9 +133,10 @@ defer acct.deinit();
 std.debug.print("{s}\n", .{acct.value.plan.name});       // Data, what to show
 std.debug.print("{s}\n", .{acct.value.plan.key});        // data_4, what to compare against
 std.debug.print("{d}\n", .{acct.value.usage.requests});  // 580
+std.debug.print("{s}\n", .{acct.value.usage.window_end}); // when the quota resets
 ```
 
-Usage counts against the anniversary of your subscription on a paid plan, not the calendar month and not the billing period, and against the UTC day's lookups answered with every field on the free plan; it is the same number a lookup is gated on. `hard_limit` is `null` on an uncapped plan, which is not the same as zero.
+Usage counts against your organization's quota, from `window_start` to `window_end`: the same number a lookup is gated on. `hard_limit` is where answers stop (on the free plan, the quota); `null` means never, the normal state of a paid plan with no overage cap, which is not the same as zero.
 
 Both are yours to free, like everything else the client hands back. `myIpWith` and `myEntitlementWith` take this call's own retry budget and a `Diagnostics`.
 
@@ -159,7 +156,7 @@ for (batch.keys(), batch.values()) |ip, entry| {
 }
 ```
 
-Results are keyed by address, in the order you first listed each one, so duplicates in your list collapse into a single entry and one address failing never loses the rest: it carries its error as its value, with the status the API would have given that address on its own. An entry whose answer carries `cap_reached: true` is that entry's error, `QuotaExceeded`, and `failure.diagnostics.result` is its answer; the batch frees it with itself.
+Results are keyed by address, in the order you first listed each one, so duplicates in your list collapse into a single entry and one address failing never loses the rest: it carries its error as its value, with the status the API would have given that address on its own. An entry the API refuses with a `429` because the quota is spent carries its own `QuotaExceeded`, and the rest of the batch is answered. An entry whose answer ever has `cap_reached` true is that entry's error, `QuotaExceeded`, and `failure.diagnostics.result` is its answer; the batch frees it with itself.
 
 How many chunks are in flight at once, and how many times a failed chunk is retried, are configurable per call:
 
@@ -186,10 +183,11 @@ You can change the default cache variables (max size, TTL) on initialization, or
 
 ```zig
 var client = try vpndetection.Client.init(gpa, io, .{
+    .api_key = key,
     .cache = .{ .max_entries = 50_000, .ttl = .fromSeconds(6 * 60 * 60) },
 });
 
-var uncached = try vpndetection.Client.init(gpa, io, .{ .cache = null });
+var uncached = try vpndetection.Client.init(gpa, io, .{ .api_key = key, .cache = null });
 ```
 
 ### Private and reserved addresses
@@ -238,11 +236,11 @@ defer result.deinit();
 
 The error set is `BadRequest`, `Unauthorized`, `Forbidden`, `RateLimited`, `QuotaExceeded`, `ServerError` and `Network`, plus `OutOfMemory` from the allocator.
 
-Note that `RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are not the same thing. A rate limit is when the API faces extreme traffic bursts and so retrying later works; but a spent quota needs your allowance raised or the window to roll over. The library retries rate limits for you, but not if your quota is exceeded.
+Note that `RateLimited` and `QuotaExceeded` both arrive as HTTP 429 and are not the same thing. A rate limit is when the API faces extreme traffic bursts and so retrying later works; but a spent quota lasts until the quota resets. The library retries rate limits for you, but not if your quota is exceeded.
 
 ### A capped answer raises
 
-Past its organization's allowance (a free key's full answers for the UTC day, or a paid key's quota or overage cap) a key still gets an answer: the basics, with `cap_reached: true`, and no `is_vpn`. The library does not hand that back as if it were the whole answer. The lookup fails with `error.QuotaExceeded`, which is not retried, with status 200 and the message `the organization's lookups with every field are used; this answer has the basics`. The answer itself, typed as a lookup's, is `diagnostics.result`, which the diagnostics own: `deinit` them to free it, as the first sample does, or let the next call that takes them do it. A call given no diagnostics frees it itself.
+A key past its organization's quota (or a paid key past its overage cap) is refused with a `429` without `Retry-After`, which the library raises as `error.QuotaExceeded` and never retries. If an answer ever has `cap_reached` true instead, the library does not hand it back as if it were the whole answer: the lookup fails with `error.QuotaExceeded` too, not retried, with status 200. The answer itself, typed as a lookup's, is `diagnostics.result`, which the diagnostics own: `deinit` them to free it, as the first sample does, or let the next call that takes them do it. A call given no diagnostics frees it itself.
 
 ```zig
 var diag: vpndetection.Diagnostics = .{};
@@ -250,21 +248,21 @@ defer diag.deinit();
 if (client.lookupWith("45.83.91.1", .{ .diagnostics = &diag })) |answer| {
     answer.deinit();
 } else |err| switch (err) {
-    error.QuotaExceeded => if (diag.result) |basics| {
-        std.debug.print("{?}\n", .{basics.value.cap_reached}); // true: the basics, with no is_vpn
+    error.QuotaExceeded => if (diag.result) |held| {
+        std.debug.print("{?}\n", .{held.value.cap_reached}); // true: the answer that carried it
     },
     else => return err,
 }
 ```
 
-It raises on `myIpWith` with a key and on a cached answer (held at most a minute, and every hit raises again) and, in a batch, only for that entry. A private or reserved address and a lookup without a key never raise. No option turns it off. `diag.result` null after `QuotaExceeded` is the other kind: a spent allowance answered 429.
+It raises on `myIpWith` and on a cached answer (held at most a minute, and every hit raises again) and, in a batch, only for that entry. A private or reserved address never raises. No option turns it off. `diag.result` null after `QuotaExceeded` is the other kind: a spent quota, answered 429 until it resets.
 
 ### Timeouts
 
 Each attempt of a call gets 30 seconds by default, from connecting to the last byte of the answer. Set your own with `timeout`, on the client or on a single call:
 
 ```zig
-var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .timeout = .fromSeconds(10) });
+var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key, .timeout = .fromSeconds(10) });
 defer client.deinit();
 
 const result = try client.lookupWith("1.1.1.1", .{ .timeout = .fromMilliseconds(500) });
@@ -314,7 +312,7 @@ _ = try client.database().download(dataset, .mmdb, "vpn_ip.mmdb", .{ .build = bu
 A program running on the person's own machine can let them sign in with a browser and pick one of their API keys, instead of asking them to paste it:
 
 ```zig
-var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
+var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key });
 defer client.deinit();
 const device = try client.oauth().deviceAuthorization("your-client-id", .{ .scope = "account.read apikeys.read apikeys.reveal" });
 defer device.deinit();
@@ -334,7 +332,7 @@ A denied sign-in fails with `error.OauthAccessDenied` and a code that ran out wi
 An app that can take a browser redirect signs the person in there instead, with a PKCE pair made for that one sign-in:
 
 ```zig
-var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
+var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key });
 defer client.deinit();
 const redirect_uri = "http://127.0.0.1:8765/callback";
 const pkce = client.oauth().createPkce();
@@ -353,7 +351,7 @@ Check that `state` came back as you sent it before you exchange `code`, which wo
 An app with no client ID, and no client metadata document to use as one, registers itself, then signs in with the `client_id` it gets back as the client ID for `authorizationUrl` and `exchangeAuthorizationCode`:
 
 ```zig
-var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
+var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key });
 defer client.deinit();
 const registration = try client.oauth().register(&.{"http://127.0.0.1:8765/callback"}, .{ .client_name = "Your App" });
 defer registration.deinit();
@@ -363,7 +361,7 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-The free plan leaves out `is_hosting`, `is_cdn`, the four proxy flags and the carrier, satellite, SSH, SMTP, web, DNS resolver and BitTorrent flags, of the detail behind each flag it answers only Tor's and relay's, and it leaves out `is_bot`, `bot`, the AS's `type`, `company`, `abuse` and the finer `location` members, such as `city`; every answer to a key carries `cap_reached`, false while the answer has every field (a true one raises, above); `user_agent` is there only when the lookup sent one, with every field. Every field beyond `ip` is optional, because your key decides which of them the API sends, `is_vpn` and the AS's `type` included: a capped answer leaves them out, and they read `null` then, never `false` or an empty string. `null` means "not in your plan", not "checked, and no".
+The free plan leaves out `is_hosting`, `is_cdn`, the four proxy flags and the carrier, satellite, SSH, SMTP, web, DNS resolver and BitTorrent flags, of the detail behind each flag it answers only Tor's and relay's, and it leaves out `is_bot`, `bot`, the AS's `type`, `company`, `abuse` and the finer `location` members, such as `city`; every answer to a key carries `cap_reached`, false (a true one raises, above); `user_agent` is there only when the lookup sent one, with every field. Every field beyond `ip` is optional, because your key decides which of them the API sends, `is_vpn` and the AS's `type` included: an answer that leaves one out reads `null` there, never `false` or an empty string. `null` means "not in your plan", not "checked, and no".
 
 ```zig
 const hosting = result.value.is_hosting orelse false; // when you only want the flag

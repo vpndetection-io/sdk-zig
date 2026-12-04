@@ -21,7 +21,7 @@ const Allocator = std.mem.Allocator;
 /// above it is false. A populated one always carries every one of its keys,
 /// empty values included.
 ///
-/// An answer that carries `cap_reached: true` is never returned by a lookup: the
+/// An answer whose `cap_reached` is true is never returned by a lookup: the
 /// call fails with `error.QuotaExceeded` and the answer, typed as this, is in
 /// `Diagnostics.result`.
 ///
@@ -31,9 +31,8 @@ const Allocator = std.mem.Allocator;
 pub const Answer = struct {
     ip: []const u8,
     is_bogon: ?bool = null,
-    /// Whether the address is a VPN's. Null when the answer leaves it out, as a
-    /// capped answer does (`cap_reached` is true): that means "not in this
-    /// answer", never "not a VPN".
+    /// Whether the address is a VPN's. Null when the answer leaves it out: that
+    /// means "not in this answer", never "not a VPN".
     is_vpn: ?bool = null,
     is_hosting: ?bool = null,
     is_relay: ?bool = null,
@@ -47,8 +46,7 @@ pub const Answer = struct {
     is_dcproxy: ?bool = null,
     is_mobproxy: ?bool = null,
     is_pubproxy: ?bool = null,
-    /// Announced from many places at once. Every answer carries it, with or
-    /// without a key.
+    /// Announced from many places at once. Every answer carries it.
     is_anycast: ?bool = null,
     is_carrier: ?bool = null,
     is_satellite: ?bool = null,
@@ -65,8 +63,8 @@ pub const Answer = struct {
     /// Whose bot uses the address, on a paid plan; empty when `is_bot` is false.
     bot: ?BotDetail = null,
     /// The agent the `user_agent` sent with the lookup names, and whether the
-    /// address bears it out; on a paid plan or a free key's full answers, and
-    /// only when one was sent. A bogon is answered locally and never carries one.
+    /// address bears it out; on a paid plan, and only when one was sent. A
+    /// bogon is answered locally and never carries one.
     user_agent: ?UserAgentVerdict = null,
     resproxy: ?ProxyDetail = null,
     dcproxy: ?ProxyDetail = null,
@@ -80,24 +78,21 @@ pub const Answer = struct {
     web: ?[]const WebDetail = null,
     dns_resolver: ?DnsResolverDetail = null,
     bittorrent: ?BitTorrentDetail = null,
-    /// Where the address is. Every answer carries it, with or without a key.
+    /// Where the address is. Every answer carries it.
     location: ?Location = null,
-    /// The AS announcing the address. Every answer carries it, with or without
-    /// a key.
+    /// The AS announcing the address. Every answer carries it.
     asn: ?Asn = null,
     /// Who uses the address, on a paid plan.
     company: ?Company = null,
     /// The name the address's reverse DNS (PTR) record points to, empty when it
-    /// has none. Every answer carries it, with or without a key.
+    /// has none. Every answer carries it.
     hostname: ?[]const u8 = null,
     /// Where to report abuse from the address, on a paid plan.
     abuse: ?AbuseContact = null,
-    /// On every answer to a key: false while the answer has every field, true
-    /// once its organization's allowance is used (a free key's full answers for
-    /// the UTC day, or a paid key's quota or overage cap) and the answer has the
-    /// basics, without `is_vpn`. A paid key's lookups answered past it are not
-    /// billed. A lookup raises `error.QuotaExceeded` for a true one, so a
-    /// returned answer's is false or null (no key).
+    /// On every answer to a key, false: a key past its organization's quota,
+    /// or a paid key past its overage cap, is refused with a 429 rather than
+    /// answered. A lookup raises `error.QuotaExceeded` for a true one, so a
+    /// returned answer's is false or null.
     cap_reached: ?bool = null,
 };
 

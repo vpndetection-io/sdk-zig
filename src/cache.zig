@@ -221,9 +221,9 @@ pub const Cache = struct {
 
     /// How long `body` stays: the time to live, or at most a minute for an answer
     /// marked `cap_reached`, which can change as soon as the organization's plan
-    /// or cap does, or the UTC day turns. Still cached, so a busy process past
-    /// its allowance does not send every repeat of an address to the API; each
-    /// hit raises `error.QuotaExceeded` again.
+    /// or cap does. Still cached, so a busy process past its quota does not send
+    /// every repeat of an address to the API; each hit raises
+    /// `error.QuotaExceeded` again.
     fn lifeOf(self: *const Cache, body: []const u8) Io.Duration {
         if (!isReduced(self.gpa, body)) return self.ttl;
         return if (self.ttl.nanoseconds < reduced_ttl.nanoseconds) self.ttl else reduced_ttl;

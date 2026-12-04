@@ -1,8 +1,7 @@
 //! A smoke test against the real API, kept out of `zig build test` so the suite
-//! stays offline and costs no quota. Set VPNDETECTION_API_KEY to exercise a
-//! key's fields; without one it runs without a key.
+//! stays offline and spends none of your quota. Set VPNDETECTION_API_KEY to your
+//! key: what the answers carry is what its plan answers.
 //!
-//!     ./scripts/zig.sh build live
 //!     VPNDETECTION_API_KEY=... ./scripts/zig.sh build live
 
 const std = @import("std");

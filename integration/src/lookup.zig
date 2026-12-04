@@ -3,10 +3,10 @@
 //! Nothing here pins a field COUNT. The tiers are asserted as a RELATION, each
 //! one serving a superset of the tier below it, so a pricing change stays a
 //! pricing change instead of arriving as a red SDK build. What a served answer
-//! must satisfy on every tier: `ip` always, and `is_vpn` unless the answer is
-//! past its organization's allowance, which says so with `cap_reached` and which
-//! the library raises as `quota_exceeded`, its answer the error's `result`; a
-//! present flag is a real boolean; a field a higher tier serves is ABSENT on a
+//! must satisfy on every tier: `ip` always, and `is_vpn` unless the answer
+//! says it is a reduced one with `cap_reached`, which the library raises as
+//! `quota_exceeded`, its answer the error's `result`; a present flag is a real
+//! boolean; a field a higher tier serves is ABSENT on a
 //! lower one rather than false; a populated detail object carries its documented keys; an empty
 //! one means its flag is false.
 
@@ -53,10 +53,10 @@ test "each tier serves a superset of the tier below" {
         var fixture = try staging.answerFor(gpa, tier);
         errdefer fixture.deinit();
         std.debug.print("{t}: {d} fields\n", .{ tier, tierFields(fixture) });
-        // The basics past an allowance are no rung of the ladder: they leave out
-        // what the plan serves, so they compare with nothing.
+        // A reduced answer is no rung of the ladder: it leaves out what the
+        // plan serves, so it compares with nothing.
         if (fixture.basics()) {
-            std.debug.print("{t} is past its allowance, so it is left out of the comparison\n", .{tier});
+            std.debug.print("{t} answered a reduced answer, so it is left out of the comparison\n", .{tier});
             fixture.deinit();
             continue;
         }
@@ -89,34 +89,47 @@ test "each tier serves a superset of the tier below" {
     }
 }
 
-/// cap_reached is on every answer to a key and on no keyless one: it is not a
-/// field a tier serves.
+/// cap_reached is on every answer to a key: it is not a field a tier serves.
 fn tierFields(fixture: staging.Fixture) usize {
     return fixture.fields() - @intFromBool(fixture.has("cap_reached"));
 }
 
-test "a free-plan key's answer has every field, or raises quota_exceeded with the basics, and says which" {
+test "a free-plan key answers the core answer, and a spent quota raises quota_exceeded" {
     try Tier.free.require();
     const gpa = std.testing.allocator;
-    var fixture = try staging.answerFor(gpa, .free);
-    defer fixture.deinit();
+    const rung = try staging.Rung.start(gpa, .free, .{ .cache = null });
+    defer rung.deinit();
 
-    const capped = switch (fixture.served.value.object.get("cap_reached") orelse return error.TestExpectedEqual) {
-        .bool => |value| value,
-        else => return error.TestExpectedEqual,
+    var diag: vpndetection.Diagnostics = .{};
+    defer diag.deinit();
+    const answer = rung.client.lookupWith(staging.probe, .{ .diagnostics = &diag }) catch |err| {
+        // Past its organization's quota a lookup is a 429 without
+        // `Retry-After`: never an answer, never retried, until the quota resets.
+        try std.testing.expectEqual(error.QuotaExceeded, err);
+        try std.testing.expectEqual(@as(?u16, 429), diag.status);
+        try std.testing.expectEqual(@as(?u64, null), diag.retry_after_s);
+        try std.testing.expect(diag.result == null);
+        try std.testing.expectEqual(1, rung.proxy.seen().len);
+        return;
     };
-    // The organization's first lookups each UTC day are answered with every
-    // field, and the lookups past them raise `quota_exceeded` with the basics,
-    // which leave out `is_vpn`: which half a run sees depends on how many
-    // lookups the other runs have made that day.
-    try std.testing.expectEqual(!capped, fixture.has("is_hosting"));
-    try std.testing.expectEqual(!capped, fixture.has("is_vpn"));
-    try std.testing.expectEqual(capped, fixture.basics());
-    if (capped) {
-        try std.testing.expectEqual(@as(?bool, null), fixture.lookup.value.is_vpn);
-        try std.testing.expectEqual(@as(?bool, true), fixture.lookup.value.cap_reached);
-    } else {
-        try std.testing.expectEqual(@as(?bool, false), fixture.lookup.value.cap_reached);
+    defer answer.deinit();
+    try std.testing.expect(rung.proxy.carriedKey());
+
+    const served = try std.json.parseFromSlice(std.json.Value, gpa, answer.raw, .{});
+    defer served.deinit();
+    const wire = served.value.object;
+    // The core answer is whole, and no paid member is ever in it.
+    inline for (.{ "ip", "is_bogon", "is_vpn", "is_relay", "is_tor", "is_anycast", "relay", "tor", "location", "asn", "hostname" }) |member| {
+        try std.testing.expect(wire.contains(member));
+    }
+    inline for (.{ "is_hosting", "is_cdn", "is_bot", "is_resproxy", "company", "abuse" }) |member| {
+        try std.testing.expect(!wire.contains(member));
+    }
+    try std.testing.expectEqual(@as(?bool, null), answer.value.is_hosting);
+    try std.testing.expectEqual(@as(?bool, null), answer.value.is_bot);
+    try std.testing.expectEqual(@as(?bool, false), answer.value.cap_reached);
+    if (answer.value.asn) |asn| {
+        try std.testing.expectEqual(@as(?[]const u8, null), asn.type);
     }
 }
 
@@ -152,28 +165,31 @@ test "a free-plan key's batch of one is answered" {
     var batch = try rung.client.lookupBatch(&.{staging.probe}, .{});
     defer batch.deinit();
 
-    // Past the day's full answers the entry is that address's `quota_exceeded`,
-    // carrying the basics.
-    const capped = switch (batch.get(staging.probe).?) {
-        .ok => false,
+    // Past its organization's quota the entry is that address's
+    // `quota_exceeded`: a 429 in `errors`, as the single lookup would answer.
+    const answered = switch (batch.get(staging.probe).?) {
+        .ok => true,
         .failed => |failure| blk: {
             try std.testing.expectEqual(error.QuotaExceeded, failure.err);
-            try std.testing.expectEqual(@as(?u16, 200), failure.diagnostics.status);
-            const answer = failure.diagnostics.result orelse return error.TestExpectedEqual;
-            try std.testing.expectEqual(@as(?bool, true), answer.value.cap_reached);
-            break :blk true;
+            try std.testing.expectEqual(@as(?u16, 429), failure.diagnostics.status);
+            try std.testing.expect(failure.diagnostics.result == null);
+            break :blk false;
         },
     };
-    // Read off the wire, which says the same: `cap_reached` is on every answer
-    // to a key.
+    // Read off the wire, which says the same: an answered address is in
+    // `results` with `cap_reached` false, and a refused one is in `errors`.
     const body = rung.proxy.body("/batch") orelse return error.TestExpectedEqual;
     const parsed = try std.json.parseFromSlice(std.json.Value, gpa, body, .{});
     defer parsed.deinit();
     const results = parsed.value.object.get("results") orelse return error.TestExpectedEqual;
-    const answer = results.object.get(staging.probe) orelse return error.TestExpectedEqual;
-    const flag = answer.object.get("cap_reached") orelse return error.TestExpectedEqual;
-    try std.testing.expect(flag == .bool);
-    try std.testing.expectEqual(capped, flag.bool);
+    const errors = parsed.value.object.get("errors") orelse return error.TestExpectedEqual;
+    try std.testing.expectEqual(answered, results.object.contains(staging.probe));
+    try std.testing.expectEqual(!answered, errors.object.contains(staging.probe));
+    if (results.object.get(staging.probe)) |entry| {
+        const flag = entry.object.get("cap_reached") orelse return error.TestExpectedEqual;
+        try std.testing.expect(flag == .bool);
+        try std.testing.expect(!flag.bool);
+    }
 }
 
 test "a field a higher tier serves is absent on a lower one, never false" {
@@ -262,7 +278,7 @@ test "a batch without a key is refused once, and its bogon still answered" {
     const rung = try staging.Rung.start(gpa, .unauth, .{ .cache = null });
     defer rung.deinit();
 
-    // Two addresses on the wire: a keyless batch of one is answered as its lookup.
+    // Two addresses on the wire: a batch of one is answered as its lookup.
     var batch = try rung.client.lookupBatch(&.{ staging.probe, "8.8.8.8", "10.0.0.1" }, .{});
     defer batch.deinit();
 

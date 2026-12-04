@@ -12,26 +12,24 @@ test "the README's examples still compile" {
     var never = false;
     _ = &never;
     if (never) {
-        try examples(std.testing.allocator);
+        try examples(std.testing.allocator, std.testing.environ.getPosix("VPNDETECTION_API_KEY"));
     }
 }
 
-fn examples(gpa: std.mem.Allocator) !void {
+fn examples(gpa: std.mem.Allocator, key: ?[]const u8) !void {
     var threaded: std.Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
 
-    var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
+    var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key });
     defer client.deinit();
 
     var diag: vpndetection.Diagnostics = .{};
     defer diag.deinit();
     const result = client.lookupWith("45.83.91.1", .{ .diagnostics = &diag }) catch |err| switch (err) {
         error.QuotaExceeded => {
-            // Your organization's lookups with every field are used: the answer
-            // has the basics, and the diagnostics hold it. No answer is a spent
-            // allowance.
-            const basics = diag.result orelse return err;
-            std.debug.print("{s}\n", .{basics.value.asn.?.name});
+            // Your organization's quota is spent, and stays so until the quota
+            // resets: the API answers 429 and the call is never retried.
+            std.debug.print("{s}\n", .{diag.message()});
             return;
         },
         else => return err,
@@ -76,10 +74,11 @@ fn examples(gpa: std.mem.Allocator) !void {
     defer agent_batch.deinit();
 
     var sized = try vpndetection.Client.init(gpa, threaded.io(), .{
+        .api_key = key,
         .cache = .{ .max_entries = 50_000, .ttl = .fromSeconds(6 * 60 * 60) },
     });
     defer sized.deinit();
-    var uncached = try vpndetection.Client.init(gpa, threaded.io(), .{ .cache = null });
+    var uncached = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key, .cache = null });
     defer uncached.deinit();
 
     const bogon = try client.lookup("192.168.1.1");
@@ -104,8 +103,8 @@ fn examples(gpa: std.mem.Allocator) !void {
     if (client.lookupWith("45.83.91.1", .{ .diagnostics = &capped })) |full| {
         full.deinit();
     } else |err| switch (err) {
-        error.QuotaExceeded => if (capped.result) |basics| {
-            std.debug.print("{?}\n", .{basics.value.cap_reached}); // true: the basics, with no is_vpn
+        error.QuotaExceeded => if (capped.result) |held| {
+            std.debug.print("{?}\n", .{held.value.cap_reached}); // true: the answer that carried it
         },
         else => return err,
     }
@@ -113,10 +112,15 @@ fn examples(gpa: std.mem.Allocator) !void {
         std.debug.print("{}\n", .{flagged});
     }
 
-    var bounded = try vpndetection.Client.init(gpa, threaded.io(), .{ .timeout = .fromSeconds(10) });
+    var bounded = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key, .timeout = .fromSeconds(10) });
     defer bounded.deinit();
     const quick = try bounded.lookupWith("1.1.1.1", .{ .timeout = .fromMilliseconds(500) });
     defer quick.deinit();
+
+    const acct = try client.myEntitlement();
+    defer acct.deinit();
+    std.debug.print("{s} {s}\n", .{ acct.value.plan.name, acct.value.plan.key });
+    std.debug.print("{d} {s}\n", .{ acct.value.usage.requests, acct.value.usage.window_end });
 
     const databases = try client.database().list(.{});
     defer databases.deinit();
@@ -138,13 +142,13 @@ fn examples(gpa: std.mem.Allocator) !void {
     const size = try client.database().metadata(id, .{});
     defer size.deinit();
 
-    try signIn(gpa, &threaded);
-    try signInByCode(gpa, &threaded, "code");
-    try registerClient(gpa, &threaded);
+    try signIn(gpa, &threaded, key);
+    try signInByCode(gpa, &threaded, key, "code");
+    try registerClient(gpa, &threaded, key);
 }
 
-fn signIn(gpa: std.mem.Allocator, threaded: *std.Io.Threaded) !void {
-    var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
+fn signIn(gpa: std.mem.Allocator, threaded: *std.Io.Threaded, key: ?[]const u8) !void {
+    var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key });
     defer client.deinit();
     const device = try client.oauth().deviceAuthorization("your-client-id", .{ .scope = "account.read apikeys.read apikeys.reveal" });
     defer device.deinit();
@@ -163,15 +167,15 @@ fn signIn(gpa: std.mem.Allocator, threaded: *std.Io.Threaded) !void {
     };
 }
 
-fn registerClient(gpa: std.mem.Allocator, threaded: *std.Io.Threaded) !void {
-    var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
+fn registerClient(gpa: std.mem.Allocator, threaded: *std.Io.Threaded, key: ?[]const u8) !void {
+    var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key });
     defer client.deinit();
     const registration = try client.oauth().register(&.{"http://127.0.0.1:8765/callback"}, .{ .client_name = "Your App" });
     defer registration.deinit();
 }
 
-fn signInByCode(gpa: std.mem.Allocator, threaded: *std.Io.Threaded, code: []const u8) !void {
-    var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
+fn signInByCode(gpa: std.mem.Allocator, threaded: *std.Io.Threaded, key: ?[]const u8, code: []const u8) !void {
+    var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key });
     defer client.deinit();
     const redirect_uri = "http://127.0.0.1:8765/callback";
     const pkce = client.oauth().createPkce();

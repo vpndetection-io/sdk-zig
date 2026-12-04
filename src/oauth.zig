@@ -92,8 +92,7 @@ pub const Pkce = struct {
 /// Every call takes a client ID, which is issued on request from
 /// support@vpndetection.io, or for the authorization code flow is the https URL
 /// of a client metadata document the app serves. None of these requests carries
-/// the client's API key, and none needs one, so a client built without a key
-/// works the same.
+/// the client's API key.
 /// Every answer is a `std.json.Parsed` whose arena owns it, so `deinit` is the
 /// whole cleanup.
 ///

@@ -44,19 +44,20 @@ pub const EntitlementPlan = struct {
     tier: []const u8,
 };
 
-/// Consumption against the plan's allowance, in the current window.
+/// Consumption against the plan's quota, in the current window.
 pub const EntitlementUsage = struct {
     /// Requests counted in the current window. The same number a lookup is
     /// gated on, and it can lag by a few seconds.
     requests: i64,
     /// What the plan includes. Zero on a plan that includes none.
     quota: i64,
-    /// Where we stop serving. Null means NEVER, which is the normal state of an
-    /// uncapped paid plan and is not the same as zero. Above the quota and
-    /// below this, requests are served and billed as overage.
+    /// Where answers stop: past it a key is refused with a 429, and on the free
+    /// plan it is the quota. Null means NEVER, which is the normal state of a
+    /// paid plan with no overage cap and is not the same as zero. Above the
+    /// quota and below this, requests are served and billed as overage.
     hard_limit: ?i64,
-    /// When the current allowance period began.
+    /// When the current quota's window began.
     window_start: []const u8,
-    /// When the allowance next resets.
+    /// When the quota next resets.
     window_end: []const u8,
 };

@@ -42,7 +42,7 @@ pub const Request = struct {
 };
 
 /// Retries a transient failure, waiting whatever the server asked for over the
-/// caller's own backoff. A 429 WITHOUT `Retry-After` is a spent allowance rather
+/// caller's own backoff. A 429 WITHOUT `Retry-After` is a spent quota rather
 /// than a throttle and is not retried at all.
 pub fn send(transport: *Transport, gpa: Allocator, io: Io, request: Request) CallError![]u8 {
     const diag = request.diagnostics;
@@ -731,7 +731,7 @@ fn readBody(
 }
 
 /// `Retry-After` is seconds or an HTTP date. Its PRESENCE is what makes a 429 a
-/// throttle rather than a spent allowance, so the two are read separately: a
+/// throttle rather than a spent quota, so the two are read separately: a
 /// value that will not parse still counts as the server asking us to wait, and
 /// the retry then falls back to the client's own backoff.
 fn readRetryAfter(head: std.http.Client.Response.Head, io: Io) struct { present: bool, seconds: ?u64 } {

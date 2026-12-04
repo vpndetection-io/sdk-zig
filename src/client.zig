@@ -34,11 +34,12 @@ pub const CacheOptions = struct {
 };
 
 pub const Options = struct {
-    /// Lookups need no API key to try: the free plan answers each address's first
-    /// lookups of the day without one, with `ip`, `is_vpn`, the Tor and relay
-    /// members, `is_anycast`, `hostname`, `location` and `asn`. A free API key
-    /// answers your organization's first lookups each day with every field, and
-    /// the basics with no cap. A batch needs a key on a paid plan.
+    /// Your API key, from the console. A free key answers the core answer on
+    /// its organization's quota: `ip`, `is_bogon`, `is_vpn`, the Tor and relay
+    /// members, `is_anycast`, `hostname`, country-level `location` and `asn`;
+    /// past the quota each lookup fails with `error.QuotaExceeded` until the
+    /// quota resets. The Data plan answers every field. A batch needs a key on a
+    /// paid plan.
     api_key: ?[]const u8 = null,
     base_url: []const u8 = default_base_url,
     /// Null disables caching, so every lookup of a non-bogon address is served.
@@ -78,15 +79,14 @@ pub const CallOptions = struct {
     /// `error.BadRequest` and status 410, sent once.
     build: ?[]const u8 = null,
     /// The `User-Agent` header of the request you are deciding on, sent as
-    /// `user_agent`. With every field, on a paid plan or a free key's full
-    /// answers, the answer then carries `user_agent`: the agent it names, and
-    /// whether the address bears that out. Read by `lookupWith` and `myIpWith`;
-    /// `myEntitlementWith` refuses one with `error.BadRequest` before anything
-    /// is sent. Empty is none; a longer one than the API reads (1024 bytes) is
-    /// still sent, and the API reads its start. A lookup's answer is cached and
-    /// shared on the address and this agent together, apart from the address's
-    /// plain answer and from another agent's. A bogon is answered locally and
-    /// carries none.
+    /// `user_agent`. With every field, on a paid plan, the answer then carries
+    /// `user_agent`: the agent it names, and whether the address bears that
+    /// out. Read by `lookupWith` and `myIpWith`; `myEntitlementWith` refuses one
+    /// with `error.BadRequest` before anything is sent. Empty is none; a longer
+    /// one than the API reads (1024 bytes) is still sent, and the API reads its
+    /// start. A lookup's answer is cached and shared on the address and this
+    /// agent together, apart from the address's plain answer and from another
+    /// agent's. A bogon is answered locally and carries none.
     user_agent: ?[]const u8 = null,
 };
 
@@ -344,9 +344,9 @@ pub const Client = struct {
     /// result and must `deinit` it.
     ///
     /// The same answer `lookup` would give for that address, at the same cost
-    /// against your allowance. The address is the one our edge observed, so a
-    /// call made through a proxy or a VPN reports the exit it left through -
-    /// usually the point of asking.
+    /// against your organization's quota. The address is the one our edge
+    /// observed, so a call made through a proxy or a VPN reports the exit it
+    /// left through - usually the point of asking.
     ///
     /// Deliberately NOT cached, with a `user_agent` or without. The cache is
     /// keyed by address, and which address this is IS the question: a machine
@@ -383,14 +383,11 @@ pub const Client = struct {
     /// `myIp` and means something quite different: one is which address you are
     /// calling FROM, the other is what the key you are calling WITH may spend.
     ///
-    /// Unlike a lookup there is no useful unauthenticated answer, so a client
-    /// built without an API key gets `error.Unauthorized` rather than a partial
-    /// one.
+    /// It needs a key: the API refuses the call with `error.Unauthorized`
+    /// otherwise.
     ///
-    /// Usage counts against the ALLOWANCE WINDOW - on a paid plan the
-    /// anniversary of the subscription, not the calendar month and not the
-    /// billing period, and on the free plan the UTC day's lookups answered with
-    /// every field - and it is the same number a lookup is gated on.
+    /// Usage counts against your organization's quota, from `window_start` to
+    /// `window_end`, and it is the same number a lookup is gated on.
     ///
     /// Deliberately NOT cached: the whole point is what has been spent, and a
     /// cached answer is a wrong one within seconds of the next request.
@@ -426,10 +423,11 @@ pub const Client = struct {
     /// value, so one bad entry cannot lose the rest of the answers: the API
     /// reports a per-entry failure with the status the single lookup would have
     /// answered, and a chunk that fails as a whole marks every address in it.
-    /// The batch endpoint needs a paid plan: without a key every address in a
-    /// request of two or more fails with `Unauthorized`, and a free-plan
-    /// key's request of two or more with `BadRequest` (HTTP 402). A request
-    /// of one address is answered as its lookup would be.
+    /// The batch endpoint needs a paid plan: a free-plan key's request of two or
+    /// more fails with `BadRequest` (HTTP 402), every address in it. A request
+    /// of one address is answered as its lookup would be, and an address the API
+    /// refuses with a 429 because the quota is spent fails with
+    /// `error.QuotaExceeded`.
     ///
     /// An entry answered with `cap_reached` true is that address's error, as a
     /// lookup's is: `error.QuotaExceeded`, status 200, the answer in
@@ -808,7 +806,7 @@ pub const Client = struct {
 
     /// Signing a person in with the OAuth device flow, so a program on their
     /// own machine can be handed one of their API keys. These requests never
-    /// carry this client's API key, so a client built without one works.
+    /// carry this client's API key.
     pub fn oauth(self: *Client) oauth_mod.OauthApi {
         return .{ .client = self };
     }
@@ -1084,7 +1082,7 @@ fn member(value: std.json.Value, name: []const u8) ?std.json.ObjectMap {
 
 /// A per-entry failure inside a successful batch: the status the single lookup
 /// would have answered, and its message, with no headers at all - so a 429 here
-/// is a spent allowance, which is the only kind the API puts in an entry.
+/// is a spent quota, which is the only kind the API puts in an entry.
 fn entryFailure(value: std.json.Value) Batch.Failure {
     var failure: Batch.Failure = .{ .err = error.ServerError };
     failure.diagnostics.status = 200;

@@ -65,10 +65,10 @@ pub const Rung = struct {
     }
 };
 
-/// One tier's answer about `probe`, and what the wire carried alongside it. A
-/// key past its organization's allowance is answered with the basics and
-/// `cap_reached` true, which the library raises as `quota_exceeded`: that
-/// error's `result` is the answer here, so a rung reads either the same way.
+/// One tier's answer about `probe`, and what the wire carried alongside it. An
+/// answer that carries `cap_reached` true is raised by the library as
+/// `quota_exceeded`: that error's `result` is the answer here, so a rung reads
+/// either the same way.
 pub const Fixture = struct {
     rung: *Rung,
     lookup: vpndetection.Lookup,
@@ -91,9 +91,9 @@ pub const Fixture = struct {
         return self.served.value.object.count();
     }
 
-    /// Whether this is an answer past its organization's allowance, which the
-    /// library raised as `quota_exceeded` and handed over as the error's
-    /// result: `cap_reached` true, the basics, and no `is_vpn`.
+    /// Whether this is an answer with `cap_reached` true, which the library
+    /// raised as `quota_exceeded` and handed over as the error's result, a
+    /// reduced answer with no `is_vpn`.
     pub fn basics(self: Fixture) bool {
         const marker = self.served.value.object.get("cap_reached") orelse return false;
         return marker == .bool and marker.bool;
@@ -103,9 +103,9 @@ pub const Fixture = struct {
 /// Looks `probe` up on one tier and checks, BEFORE anything is compared, that
 /// the key was actually on the wire.
 ///
-/// An unsent key answers the keyless shape, which satisfies every containment
-/// check vacuously, so a whole ladder can read as green while the credential
-/// never left the process.
+/// An unsent key answers the shape of a call with none, which satisfies every
+/// containment check vacuously, so a whole ladder can read as green while the
+/// credential never left the process.
 pub fn answerFor(gpa: Allocator, tier: Tier) !Fixture {
     const rung = try Rung.start(gpa, tier, .{});
     errdefer rung.deinit();
@@ -114,7 +114,7 @@ pub fn answerFor(gpa: Allocator, tier: Tier) !Fixture {
     defer diag.deinit();
     const lookup = rung.client.lookupWith(probe, .{ .diagnostics = &diag }) catch |err| blk: {
         if (err != error.QuotaExceeded) return err;
-        // Status 200 and an answer is a capped one; none is a spent allowance.
+        // Status 200 and an answer is a capped one; none is a spent quota.
         const held = diag.result orelse return err;
         try std.testing.expectEqual(@as(?u16, 200), diag.status);
         // The fixture owns it from here.

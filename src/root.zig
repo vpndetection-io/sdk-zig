@@ -2,27 +2,28 @@
 //! API: anonymity detection covering VPNs, residential proxies, Tor nodes,
 //! hosting servers, CDNs and relays.
 //!
-//! Start with `Client.init` and `Client.lookup`. Lookups need no API key to try:
-//! the free plan answers each address's first lookups of the day without one,
-//! with `ip`, `is_vpn`, the Tor and relay members, `location` and `asn`. A free
-//! API key answers your organization's first lookups each day with every field,
-//! and the basics with no cap. A batch needs a paid plan.
+//! Start with `Client.init` and `Client.lookup`, with a free API key from the
+//! console. A free key answers the core answer on its organization's quota:
+//! `ip`, `is_bogon`, `is_vpn`, the Tor and relay members, `is_anycast`,
+//! `hostname`, country-level `location` and `asn`. Past the quota each lookup
+//! fails with `error.QuotaExceeded` until the quota resets. The Data plan
+//! answers every field. A batch needs a paid plan.
 //!
 //! ```
 //! var threaded: std.Io.Threaded = .init(gpa, .{});
 //! defer threaded.deinit();
 //!
-//! var client = try vpndetection.Client.init(gpa, threaded.io(), .{});
+//! const key = environ_map.get("VPNDETECTION_API_KEY");
+//! var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .api_key = key });
 //! defer client.deinit();
 //!
 //! var diag: vpndetection.Diagnostics = .{};
 //! defer diag.deinit();
 //! const result = client.lookupWith("45.83.91.1", .{ .diagnostics = &diag }) catch |err| switch (err) {
 //!     error.QuotaExceeded => {
-//!         // Your organization's lookups with every field are used: the answer
-//!         // has the basics, and diag.result holds it. Null is a spent allowance.
-//!         const basics = diag.result orelse return err;
-//!         std.debug.print("{s}\n", .{basics.value.asn.?.name});
+//!         // Your organization's quota is spent, and stays so until the quota
+//!         // resets: the API answers 429 and the call is never retried.
+//!         std.debug.print("{s}\n", .{diag.message()});
 //!         return;
 //!     },
 //!     else => return err,
@@ -33,12 +34,13 @@
 //!
 //! # A capped answer raises
 //!
-//! An answer with `cap_reached: true` is never returned: the lookup fails with
-//! `error.QuotaExceeded` (not retryable, status 200, in `Diagnostics`), from the
-//! cache as from the wire, and a batch entry's value is that error as a
-//! failing address's is. The answer, with the basics, is `Diagnostics.result`,
-//! which the diagnostics own. No option turns this off; catching it is the one
-//! way to carry on. A bogon and an answer without a key never raise.
+//! An answer that ever has `cap_reached` true is never returned: the
+//! lookup fails with `error.QuotaExceeded` (not retryable, status 200, in
+//! `Diagnostics`), from the cache as from the wire, and a batch entry's value
+//! is that error as a failing address's is. The answer is
+//! `Diagnostics.result`, which the diagnostics own. No option turns this off;
+//! catching it is the one way to carry on. A spent quota is the same error
+//! from a 429, with no `Diagnostics.result`.
 //!
 //! # Absent is not false
 //!
@@ -46,8 +48,8 @@
 //! the API sends. `null` means "not in your plan", which is a different answer
 //! from `false`. Read the optional itself wherever that matters, or `orelse
 //! false` when all you want to know is whether an address is flagged. `is_vpn`
-//! and the AS's `type` are optional too: a capped answer leaves them out, and
-//! they read `null` then, never `false` or an empty string.
+//! and the AS's `type` are optional too: an answer that leaves one out reads
+//! `null` there, never `false` or an empty string.
 //!
 //! # Memory
 //!
