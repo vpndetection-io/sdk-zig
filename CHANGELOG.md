@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.1.0 - 2026-12-05
+
+### Features
+
+- ISP Proxy IP: is_ispproxy and ispproxy on every answer ([`f481da8`](https://github.com/vpndetection-io/sdk-zig/commit/f481da88a8ec8b44304be8140f3102f1d4490c27))
+
 ## 5.0.0 - 2026-11-29
 
 ### Breaking changes
