@@ -83,6 +83,7 @@ pub const CarrierDetail = @import("lookup.zig").CarrierDetail;
 pub const ClassDetail = @import("lookup.zig").ClassDetail;
 pub const Company = @import("lookup.zig").Company;
 pub const DnsResolverDetail = @import("lookup.zig").DnsResolverDetail;
+pub const IspproxyDetail = @import("lookup.zig").IspproxyDetail;
 pub const Location = @import("lookup.zig").Location;
 pub const Lookup = @import("lookup.zig").Lookup;
 pub const ProxyDetail = @import("lookup.zig").ProxyDetail;

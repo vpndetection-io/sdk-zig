@@ -159,7 +159,7 @@ pub fn assertShape(fixture: Fixture) !void {
     inline for (.{ "resproxy", "dcproxy", "mobproxy" }) |name| {
         try assertProxy(name, @field(answer, name), @field(answer, "is_" ++ name));
     }
-    inline for (.{ "carrier", "satellite", "ssh", "smtp", "dns_resolver", "bittorrent", "bot" }) |name| {
+    inline for (.{ "ispproxy", "carrier", "satellite", "ssh", "smtp", "dns_resolver", "bittorrent", "bot" }) |name| {
         try assertEveryKey(name, @field(answer, name), @field(answer, "is_" ++ name));
     }
     // `is_bot` and the AS's `type` are a paid plan's: a free answer may carry

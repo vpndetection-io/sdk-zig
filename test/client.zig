@@ -1132,9 +1132,10 @@ test "myEntitlement surfaces an unauthorized key" {
 // answer the call cannot read, so it is retried like a 5xx and carries its
 // status, as a body that is not JSON is.
 const lookup_ok =
-    \\{"ip":"1.1.1.1","is_vpn":true,"is_dcproxy":true,"is_pubproxy":true,
+    \\{"ip":"1.1.1.1","is_vpn":true,"is_dcproxy":true,"is_ispproxy":true,"is_pubproxy":true,
     \\"vpn":{"provider":"p","last_seen":"2026-10-20","confidence":"high"},
     \\"dcproxy":{"provider":"d","first_seen":"2026-10-01","last_seen":"2026-10-20","hits":3,"hits_days_pct":10,"providers_num":1},
+    \\"ispproxy":{"provider":"i","provider_name":"I","first_seen":"2026-11-02","last_seen":"2026-12-03","confidence":"medium"},
     \\"pubproxy":{"entry":true,"exit":false,"protocols":["http"],"num_ports":2,"num_proxies":0,"last_seen":"2026-10-20","last_usable":""},
     \\"asn":{"asn":5,"name":"n","domain":"d","type":"t","prefix":"p","country":"US","rpki_status":"valid"}}
 ;
@@ -1195,6 +1196,13 @@ const wrong_answers = [_]Case{
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"first_seen\":\"2026-10-01\"", .to = "\"first_seen\":\"2026-02-30\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"first_seen\":\"2026-10-01\"", .to = "\"first_seen\":\"2026-10-1\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"last_seen\":\"2026-10-20\",\"last_usable\"", .to = "\"last_seen\":\"2026-10-20T10:00:00Z\",\"last_usable\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"first_seen\":\"2026-11-02\"", .to = "\"first_seen\":\"2026-11-31\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"first_seen\":\"2026-11-02\"", .to = "\"first_seen\":\"x\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"last_seen\":\"2026-12-03\"", .to = "\"last_seen\":\"tomorrow\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"last_seen\":\"2026-12-03\"", .to = "\"last_seen\":\"2026-12-03T10:00:00Z\"" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"confidence\":\"medium\"", .to = "\"confidence\":7" },
+    .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"is_ispproxy\":true", .to = "\"is_ispproxy\":\"true\"" },
+    .{ .path = "/myip", .body = lookup_ok, .from = "\"last_seen\":\"2026-12-03\"", .to = "\"last_seen\":\"x\"" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = ",\"country\":\"US\"", .to = "" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = ",\"rpki_status\":\"valid\"", .to = "" },
     .{ .path = "/1.1.1.1", .body = lookup_ok, .from = "\"country\":\"US\"", .to = "\"country\":null" },

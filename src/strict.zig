@@ -55,6 +55,8 @@ const rules = [_]Entry{
     .{ .T = lookup.ClassDetail, .name = "last_seen", .form = .date },
     .{ .T = lookup.ProxyDetail, .name = "first_seen", .form = .date },
     .{ .T = lookup.ProxyDetail, .name = "last_seen", .form = .date },
+    .{ .T = lookup.IspproxyDetail, .name = "first_seen", .form = .date },
+    .{ .T = lookup.IspproxyDetail, .name = "last_seen", .form = .date },
     .{ .T = lookup.PubproxyDetail, .name = "last_seen", .form = .date },
     .{ .T = lookup.BotDetail, .name = "first_seen", .form = .date },
     .{ .T = lookup.BotDetail, .name = "last_seen", .form = .date },

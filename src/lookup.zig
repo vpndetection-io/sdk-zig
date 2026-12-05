@@ -45,6 +45,10 @@ pub const Answer = struct {
     is_resproxy: ?bool = null,
     is_dcproxy: ?bool = null,
     is_mobproxy: ?bool = null,
+    /// Whether the address is one an ISP proxy service sells or runs on: a proxy
+    /// server in a datacenter, on address space an internet service provider
+    /// registers or announces. On a paid plan; null on the free plan.
+    is_ispproxy: ?bool = null,
     is_pubproxy: ?bool = null,
     /// Announced from many places at once. Every answer carries it.
     is_anycast: ?bool = null,
@@ -69,6 +73,9 @@ pub const Answer = struct {
     resproxy: ?ProxyDetail = null,
     dcproxy: ?ProxyDetail = null,
     mobproxy: ?ProxyDetail = null,
+    /// The address in ISP Proxy IP, on a paid plan; empty when `is_ispproxy` is
+    /// false.
+    ispproxy: ?IspproxyDetail = null,
     pubproxy: ?PubproxyDetail = null,
     carrier: ?CarrierDetail = null,
     satellite: ?SatelliteDetail = null,
@@ -174,6 +181,28 @@ pub const ProxyDetail = struct {
     hits: ?i64 = null,
     hits_days_pct: ?i64 = null,
     providers_num: ?i64 = null,
+};
+
+/// The address in ISP Proxy IP: a proxy server in a datacenter, on address
+/// space an internet service provider registers or announces, listed at least
+/// once in the last 90 days. An address no longer listed keeps its flag and the
+/// values of its last day listed, so `last_seen` says how recent they are. Every
+/// member is present when the object is populated, and the object is empty when
+/// `is_ispproxy` is false. It has no hit counts: it is its own shape, not
+/// `ProxyDetail`.
+pub const IspproxyDetail = struct {
+    /// The proxy network's ID, an empty string where unattributed.
+    provider: ?[]const u8 = null,
+    /// The name the provider catalog gives `provider`, empty where it names
+    /// none or the address is unattributed.
+    provider_name: ?[]const u8 = null,
+    first_seen: ?[]const u8 = null,
+    last_seen: ?[]const u8 = null,
+    /// `high` (a proxy service is known to sell or run the address), `medium`
+    /// (it runs as a proxy server whose seller is not known) or `low` (it
+    /// shares a leased block with such addresses). Handed back as served, so a
+    /// value added later does not fail the answer.
+    confidence: ?[]const u8 = null,
 };
 
 /// The address in Public Proxy IP, open proxies anyone can connect through,
@@ -472,6 +501,7 @@ pub fn bogonLookup(gpa: Allocator, ip: []const u8) Allocator.Error!Lookup {
         .is_resproxy = false,
         .is_dcproxy = false,
         .is_mobproxy = false,
+        .is_ispproxy = false,
         .is_pubproxy = false,
         .is_anycast = false,
         .is_carrier = false,
@@ -490,6 +520,7 @@ pub fn bogonLookup(gpa: Allocator, ip: []const u8) Allocator.Error!Lookup {
         .resproxy = .{},
         .dcproxy = .{},
         .mobproxy = .{},
+        .ispproxy = .{},
         .pubproxy = .{},
         .carrier = .{},
         .satellite = .{},
@@ -625,4 +656,63 @@ test "an answer without asn.type reads it null, and a type of the wrong JSON typ
 test "the answer has no trial_expired and a vpn detail has no method" {
     try std.testing.expect(!@hasField(Answer, "trial_expired"));
     try std.testing.expect(!@hasField(VpnDetail, "method"));
+}
+
+test "an answer without ISP proxy members reads them null, an empty one is present, and a populated one carries every key" {
+    const gpa = std.testing.allocator;
+    const free = try parseServed(gpa, "{\"ip\":\"1.1.1.1\",\"is_vpn\":false}");
+    defer free.deinit();
+    try std.testing.expectEqual(@as(?bool, null), free.value.is_ispproxy);
+    try std.testing.expect(free.value.ispproxy == null);
+
+    const no = try parseServed(gpa, "{\"ip\":\"1.1.1.1\",\"is_vpn\":false,\"is_ispproxy\":false,\"ispproxy\":{}}");
+    defer no.deinit();
+    try std.testing.expectEqual(@as(?bool, false), no.value.is_ispproxy);
+    const empty_detail = no.value.ispproxy orelse return error.TestUnexpectedResult;
+    try std.testing.expect(empty_detail.provider == null and empty_detail.last_seen == null and empty_detail.confidence == null);
+
+    const body = "{\"ip\":\"1.1.1.1\",\"is_vpn\":false,\"is_ispproxy\":true,\"ispproxy\":{\"provider\":\"\",\"provider_name\":\"\"," ++
+        "\"first_seen\":\"2026-11-02\",\"last_seen\":\"2026-12-03\",\"confidence\":\"low\"}}";
+    const yes = try parseServed(gpa, body);
+    defer yes.deinit();
+    try std.testing.expectEqual(@as(?bool, true), yes.value.is_ispproxy);
+    const detail = yes.value.ispproxy orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("", detail.provider.?);
+    try std.testing.expectEqualStrings("", detail.provider_name.?);
+    try std.testing.expectEqualStrings("2026-11-02", detail.first_seen.?);
+    try std.testing.expectEqualStrings("2026-12-03", detail.last_seen.?);
+    try std.testing.expectEqualStrings("low", detail.confidence.?);
+    // Its own shape: no hit counts.
+    try std.testing.expect(!@hasField(IspproxyDetail, "hits"));
+    try std.testing.expect(!@hasField(IspproxyDetail, "hits_days_pct"));
+    try std.testing.expect(!@hasField(IspproxyDetail, "providers_num"));
+}
+
+test "a confidence outside high, medium and low is handed back as served, and a date it cannot read is refused" {
+    const gpa = std.testing.allocator;
+    const base = "{\"ip\":\"1.1.1.1\",\"is_vpn\":false,\"ispproxy\":{\"provider\":\"p\",\"first_seen\":\"2026-11-02\",\"last_seen\":\"2026-12-03\",\"confidence\":\"CONF\"}}";
+    inline for (.{ "certain", "", "High" }) |value| {
+        const body = try std.mem.replaceOwned(u8, gpa, base, "CONF", value);
+        defer gpa.free(body);
+        const served = try parseServed(gpa, body);
+        defer served.deinit();
+        try std.testing.expectEqualStrings(value, served.value.ispproxy.?.confidence.?);
+    }
+    inline for (.{ "\"first_seen\":\"2026-11-02\"", "\"last_seen\":\"2026-12-03\"" }) |member| {
+        inline for (.{ "\"x\"", "\"2026-02-30\"", "\"2026-12-03T10:00:00Z\"", "7" }) |bad| {
+            const colon = comptime std.mem.indexOfScalar(u8, member, ':').?;
+            const body = try std.mem.replaceOwned(u8, gpa, base, member, member[0 .. colon + 1] ++ bad);
+            defer gpa.free(body);
+            try std.testing.expectError(error.Malformed, parseServed(gpa, body));
+        }
+    }
+}
+
+test "a bogon's answer has the ISP proxy members false and empty" {
+    const bogon = try bogonLookup(std.testing.allocator, "10.0.0.1");
+    defer bogon.deinit();
+    try std.testing.expectEqual(@as(?bool, false), bogon.value.is_ispproxy);
+    const detail = bogon.value.ispproxy orelse return error.TestUnexpectedResult;
+    try std.testing.expect(detail.provider == null and detail.provider_name == null and detail.first_seen == null and
+        detail.last_seen == null and detail.confidence == null);
 }
