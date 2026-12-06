@@ -185,11 +185,10 @@ pub const ProxyDetail = struct {
 
 /// The address in ISP Proxy IP: a proxy server in a datacenter, on address
 /// space an internet service provider registers or announces, listed at least
-/// once in the last 90 days. An address no longer listed keeps its flag and the
-/// values of its last day listed, so `last_seen` says how recent they are. Every
-/// member is present when the object is populated, and the object is empty when
-/// `is_ispproxy` is false. It has no hit counts: it is its own shape, not
-/// `ProxyDetail`.
+/// once in the last 90 days. Its flag turns false 90 days after the last day it
+/// was listed. Every member is present when the object is populated, and the
+/// object is empty when `is_ispproxy` is false. It has no hit counts: it is its
+/// own shape, not `ProxyDetail`.
 pub const IspproxyDetail = struct {
     /// The proxy network's ID, an empty string where unattributed.
     provider: ?[]const u8 = null,
