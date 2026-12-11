@@ -19,31 +19,43 @@ pub fn isBogon(ip: []const u8) bool {
         if (mappedV4(addr)) |v4| {
             return isV4Bogon(v4);
         }
-        for (v6_ranges) |range| {
-            if (addr & range.mask == range.net) {
-                return true;
-            }
-        }
-        return false;
+        return isV6Bogon(addr);
     }
     return isV4Bogon(parseV4(ip) orelse return false);
 }
 
-/// The longest address `unmapped` writes, `255.255.255.255`.
-pub const max_unmapped_len = 15;
+/// The longest address `carried` writes: eight groups of four digits and the
+/// seven colons between them.
+pub const max_carried_len = 39;
 
-/// The IPv4 address an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`, in any
-/// spelling) carries, written into `buffer`, and any other string as given.
+/// The address a call judges, caches and sends for the one it was handed,
+/// written into `buffer` when it differs: the IPv4 address an IPv4-mapped IPv6
+/// address (`::ffff:a.b.c.d`, in any spelling) carries, and any other IPv6
+/// address in its canonical text (RFC 5952: lowercase hex, no leading zeros, the
+/// first longest run of two or more zero groups as `::`), which is how the API
+/// answers it whatever the spelling. An IPv4 address, a bogon (answered locally,
+/// so its answer's `ip` stays as it was passed) and text that is no address are
+/// returned as given.
 ///
 /// A server listening on `::` sees every IPv4 visitor in that form, which read
 /// whole is inside `::ffff:0:0/96`, so judging it whole would answer every such
 /// visitor locally as a bogon. `::a.b.c.d` is IPv4-compatible rather than
 /// mapped, and stays IPv6.
-pub fn unmapped(ip: []const u8, buffer: *[max_unmapped_len]u8) []const u8 {
+pub fn carried(ip: []const u8, buffer: *[max_carried_len]u8) []const u8 {
     if (std.mem.indexOfScalar(u8, ip, ':') == null) {
         return ip;
     }
-    const v4 = mappedV4(parseV6(ip) orelse return ip) orelse return ip;
+    const addr = parseV6(ip) orelse return ip;
+    if (mappedV4(addr)) |v4| {
+        return writeV4(v4, buffer);
+    }
+    if (isV6Bogon(addr)) {
+        return ip;
+    }
+    return writeV6(addr, buffer);
+}
+
+fn writeV4(v4: u32, buffer: *[max_carried_len]u8) []const u8 {
     return std.fmt.bufPrint(buffer, "{d}.{d}.{d}.{d}", .{
         v4 >> 24,
         (v4 >> 16) & 0xff,
@@ -52,9 +64,63 @@ pub fn unmapped(ip: []const u8, buffer: *[max_unmapped_len]u8) []const u8 {
     }) catch unreachable;
 }
 
+fn writeV6(addr: u128, buffer: *[max_carried_len]u8) []const u8 {
+    var groups: [8]u16 = undefined;
+    for (&groups, 0..) |*group, index| {
+        group.* = @truncate(addr >> @intCast(16 * (7 - index)));
+    }
+    // The first longest run of zero groups, a later one only replacing it by
+    // being longer; one group is never written as `::`.
+    var run_start: usize = 0;
+    var run_len: usize = 0;
+    var start: usize = 0;
+    var len: usize = 0;
+    for (groups, 0..) |group, index| {
+        if (group != 0) {
+            len = 0;
+            continue;
+        }
+        if (len == 0) {
+            start = index;
+        }
+        len += 1;
+        if (len > run_len) {
+            run_start = start;
+            run_len = len;
+        }
+    }
+    var written: usize = 0;
+    var index: usize = 0;
+    while (index < 8) {
+        if (run_len >= 2 and index == run_start) {
+            buffer[written] = ':';
+            buffer[written + 1] = ':';
+            written += 2;
+            index += run_len;
+            continue;
+        }
+        if (written > 0 and buffer[written - 1] != ':') {
+            buffer[written] = ':';
+            written += 1;
+        }
+        written += (std.fmt.bufPrint(buffer[written..], "{x}", .{groups[index]}) catch unreachable).len;
+        index += 1;
+    }
+    return buffer[0..written];
+}
+
 /// The IPv4 half of an address in `::ffff:0:0/96`.
 fn mappedV4(addr: u128) ?u32 {
     return if (addr >> 32 == 0xffff) @truncate(addr) else null;
+}
+
+fn isV6Bogon(addr: u128) bool {
+    for (v6_ranges) |range| {
+        if (addr & range.mask == range.net) {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn isV4Bogon(addr: u32) bool {
@@ -219,14 +285,46 @@ test "an IPv4-mapped address is judged as the IPv4 address it carries" {
     try std.testing.expect(isBogon("::8.8.8.8"));
 }
 
-test "unmapped writes the carried address and passes anything else through" {
-    var buffer: [max_unmapped_len]u8 = undefined;
-    try std.testing.expectEqualStrings("8.8.8.8", unmapped("::ffff:8.8.8.8", &buffer));
-    try std.testing.expectEqualStrings("8.8.8.8", unmapped("0:0:0:0:0:FFFF:808:808", &buffer));
-    try std.testing.expectEqualStrings("255.255.255.255", unmapped("::ffff:ffff:ffff", &buffer));
-    try std.testing.expectEqualStrings("::8.8.8.8", unmapped("::8.8.8.8", &buffer));
-    try std.testing.expectEqualStrings("2001:db8::1", unmapped("2001:db8::1", &buffer));
-    try std.testing.expectEqualStrings("notanip", unmapped("notanip", &buffer));
+test "carried writes the address a call sends, and passes anything else through" {
+    var buffer: [max_carried_len]u8 = undefined;
+    const cases = [_][2][]const u8{
+        .{ "::ffff:8.8.8.8", "8.8.8.8" },
+        .{ "0:0:0:0:0:FFFF:808:808", "8.8.8.8" },
+        .{ "::ffff:ffff:ffff", "255.255.255.255" },
+        .{ "::ffff:10.0.0.1", "10.0.0.1" },
+        // RFC 5952: the first longest run of two or more zero groups.
+        .{ "2606:4700:0:0:1:0:0:1", "2606:4700::1:0:0:1" },
+        .{ "2606:4700:0:1:0:0:0:1", "2606:4700:0:1::1" },
+        .{ "2606:4700:0:0:1:0:0:0", "2606:4700:0:0:1::" },
+        .{ "2606:4700:0:0:0:0:0:0", "2606:4700::" },
+        .{ "2606:0:0:0:0:0:0:1", "2606::1" },
+        .{ "2606:4700:4700:0000:0000:0000:0000:1111", "2606:4700:4700::1111" },
+        .{ "2A00:1450:0:0:0:0:0:1", "2a00:1450::1" },
+        // One zero group stays written out.
+        .{ "2606:4700:0:4700:1:2:3:4", "2606:4700:0:4700:1:2:3:4" },
+        .{ "2606:4700:4700:1:2:3:4:0", "2606:4700:4700:1:2:3:4:0" },
+        .{ "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff" },
+        .{ "2606:4700:4700::", "2606:4700:4700::" },
+        // Not mapped: IPv6 either way, and written as RFC 5952 does.
+        .{ "2606:4700::8.8.8.8", "2606:4700::808:808" },
+        // A bogon is answered locally, as passed.
+        .{ "FE80:0:0:0:0:0:0:1", "FE80:0:0:0:0:0:0:1" },
+        .{ "2001:DB8:0:0:1:0:0:1", "2001:DB8:0:0:1:0:0:1" },
+        .{ "0:0:0:0:0:0:0:0", "0:0:0:0:0:0:0:0" },
+        .{ "::2606:4700", "::2606:4700" },
+        .{ "::8.8.8.8", "::8.8.8.8" },
+        .{ "::1", "::1" },
+        // What is no IPv6 address, and IPv4, is the API's to judge.
+        .{ "8.8.8.8", "8.8.8.8" },
+        .{ "2606:4700:4700::1111%eth0", "2606:4700:4700::1111%eth0" },
+        .{ "2606:4700:4700::1111/64", "2606:4700:4700::1111/64" },
+        .{ "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8:9" },
+        .{ "notanip", "notanip" },
+        .{ "", "" },
+    };
+    for (cases) |case| {
+        try std.testing.expectEqualStrings(case[1], carried(case[0], &buffer));
+    }
 }
 
 test "an address that will not parse is not a bogon" {

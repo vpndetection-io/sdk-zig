@@ -214,7 +214,9 @@ pub const Client = struct {
     /// Classifies one address. The caller owns the result and must `deinit` it.
     ///
     /// A bogon is answered locally and never reaches the network. Everything
-    /// else is served, then cached for this client.
+    /// else is served, then cached for this client. An IPv6 address is cached
+    /// and sent in its canonical text (RFC 5952), so its spellings are one entry
+    /// and one request, and an IPv4-mapped one is the IPv4 address it carries.
     ///
     /// An answer with `cap_reached` true fails with `error.QuotaExceeded`, from
     /// the cache as from the wire; use `lookupWith` to keep the answer.
@@ -235,9 +237,9 @@ pub const Client = struct {
         // 4.3.2 answered both with any timeout at all (measured 2026-09-26).
         const timeout = options.timeout orelse self.timeout;
         try http.checkTimeout(diag, timeout);
-        // Judged, cached and sent as the IPv4 address it carries, if it is mapped.
-        var buffer: [bogon.max_unmapped_len]u8 = undefined;
-        const carried = bogon.unmapped(ip, &buffer);
+        // Judged, cached and sent as the address it carries.
+        var buffer: [bogon.max_carried_len]u8 = undefined;
+        const carried = bogon.carried(ip, &buffer);
         if (bogon.isBogon(carried)) {
             return lookup_mod.bogonLookup(self.gpa, carried);
         }
@@ -454,8 +456,8 @@ pub const Client = struct {
             failure.err = http.refuseTimeout(&failure.diagnostics, timeout);
             refusal = failure;
         }
-        // An IPv4-mapped address is judged, cached and sent as the address it
-        // carries, once however many of its spellings were asked. `carried[i]`
+        // An address is judged, cached and sent as the address it carries, once
+        // however many of its spellings were asked. `carried[i]`
         // is that address for entry i, and an entry whose carried address an
         // earlier one already has is a follower, given its own copy of that
         // entry's answer once the batch is done.
@@ -483,9 +485,8 @@ pub const Client = struct {
         var pending: std.ArrayList(usize) = .empty;
         defer pending.deinit(self.gpa);
         // A request keys `user_agents` by address, so it holds each address once:
-        // an address already going out under another agent (two spellings of a
-        // mapped address, each with its own) is asked on its own after the
-        // chunks.
+        // an address already going out under another agent (two spellings of
+        // one address, each with its own) is asked on its own after the chunks.
         var chunked: std.StringHashMapUnmanaged(void) = .empty;
         defer chunked.deinit(self.gpa);
         var alone: std.ArrayList(usize) = .empty;
@@ -518,8 +519,8 @@ pub const Client = struct {
             }
             const index = batch.entries.count() - 1;
             try led.append(self.gpa, null);
-            var buffer: [bogon.max_unmapped_len]u8 = undefined;
-            const text = bogon.unmapped(key, &buffer);
+            var buffer: [bogon.max_carried_len]u8 = undefined;
+            const text = bogon.carried(key, &buffer);
             const address = if (text.ptr == key.ptr) key else blk: {
                 const copy = try self.gpa.dupe(u8, text);
                 errdefer self.gpa.free(copy);
@@ -716,8 +717,8 @@ pub const Client = struct {
     fn postChunk(self: *Client, work: *Work, indexes: []const usize, diag: *Diagnostics) CallError!void {
         var addresses: std.ArrayList([]const u8) = .empty;
         defer addresses.deinit(self.gpa);
-        // Keyed by the address as `ips` sends it, the IPv4 address a mapped one
-        // carries included.
+        // Keyed by the address as `ips` sends it, the address a spelling carries
+        // included.
         var agents: std.json.ArrayHashMap([]const u8) = .{};
         defer agents.deinit(self.gpa);
         for (indexes) |index| {

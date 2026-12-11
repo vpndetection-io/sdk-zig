@@ -78,6 +78,195 @@ test "an IPv4-mapped address is the IPv4 address it carries" {
     }
 }
 
+const SentBatch = struct {
+    ips: []const []const u8,
+    user_agents: ?std.json.ArrayHashMap([]const u8) = null,
+};
+
+/// An origin answering every spelling of a group (and the text it carries) with
+/// the answer for the carried text, so what counts is how many requests arrive
+/// and for which text, never whether one was answered.
+fn routeSpellings(harness: *Harness, case: corpus.SpellingCase) !void {
+    const body = try harness.stub.printed("{{\"ip\":\"{s}\",\"is_vpn\":false}}", .{case.carries});
+    try harness.stub.route(try harness.stub.printed("/{s}", .{case.carries}), .ok(body));
+    for (case.ips) |ip| {
+        try harness.stub.route(try harness.stub.printed("/{s}", .{ip}), .ok(body));
+    }
+}
+
+// One IPv6 address has many spellings, and the API answers each in one text, so
+// the cache, the board of requests in the air and the request itself read it.
+test "every spelling of an IPv6 address is one request, for its canonical text" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+
+    // Every group is measured before failing, so one run names each it got wrong.
+    var wrong: ?anyerror = null;
+    for (data.value.ipv6Spellings) |case| {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        try routeSpellings(harness, case);
+        var client = try harness.client(.{ .retries = 0 });
+        defer client.deinit();
+
+        for (case.ips) |ip| {
+            const result = try client.lookup(ip);
+            defer result.deinit();
+            try std.testing.expectEqualStrings(case.carries, result.value.ip);
+        }
+        if (!harness.stub.calledOnly(try harness.stub.printed("/{s}", .{case.carries}))) {
+            std.debug.print("{s} ({s}): {d} requests\n", .{ case.carries, case.why, harness.stub.callCount() });
+            wrong = error.TestExpectedEqual;
+        }
+    }
+    if (wrong) |err| return err;
+}
+
+test "a batch of spellings sends the address once and keys each answer as passed" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+
+    // Every group is measured before failing, so one run names each it got wrong.
+    var wrong: ?anyerror = null;
+    // The cache off as well: a batch holds an address once whatever remembers it.
+    for ([_]bool{ true, false }) |cached| {
+        for (data.value.ipv6Spellings) |case| {
+            const harness = try Harness.start(gpa);
+            defer harness.deinit();
+            try routeSpellings(harness, case);
+            var client = try harness.client(.{ .retries = 0, .cache = if (cached) .{} else null });
+            defer client.deinit();
+
+            var batch = try client.lookupBatch(case.ips, .{});
+            defer batch.deinit();
+            try std.testing.expectEqual(1, harness.stub.callCount());
+            const sent = try std.json.parseFromSlice(SentBatch, gpa, harness.stub.seen()[0].body, .{});
+            defer sent.deinit();
+            if (sent.value.ips.len != 1 or !std.mem.eql(u8, case.carries, sent.value.ips[0])) {
+                std.debug.print("{s} ({s}): the batch body held {d} addresses, the first {s}\n", .{
+                    case.carries,
+                    case.why,
+                    sent.value.ips.len,
+                    sent.value.ips[0],
+                });
+                wrong = error.TestExpectedEqual;
+            }
+
+            try std.testing.expectEqual(case.ips.len, batch.count());
+            for (case.ips, batch.keys()) |ip, key| {
+                try std.testing.expectEqualStrings(ip, key);
+                try std.testing.expectEqualStrings(case.carries, batch.get(ip).?.ok.value.ip);
+            }
+            if (cached) {
+                // Landed under the canonical text, so any spelling is then a hit.
+                const hit = try client.lookup(case.ips[case.ips.len - 1]);
+                defer hit.deinit();
+                try std.testing.expectEqual(1, harness.stub.callCount());
+            }
+        }
+    }
+    if (wrong) |err| return err;
+}
+
+test "a batch sends one agent under the canonical text of an address's spellings" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+
+    // Every group is measured before failing, so one run names each it got wrong.
+    var wrong: ?anyerror = null;
+    for (data.value.ipv6Spellings) |case| {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        try routeSpellings(harness, case);
+        var client = try harness.client(.{ .retries = 0 });
+        defer client.deinit();
+
+        var agents: std.StringHashMapUnmanaged([]const u8) = .empty;
+        defer agents.deinit(gpa);
+        for (case.ips) |ip| {
+            try agents.put(gpa, ip, "agent-a");
+        }
+        var batch = try client.lookupBatch(case.ips, .{ .user_agents = agents });
+        defer batch.deinit();
+
+        try std.testing.expectEqual(1, harness.stub.callCount());
+        const sent = try std.json.parseFromSlice(SentBatch, gpa, harness.stub.seen()[0].body, .{});
+        defer sent.deinit();
+        const carried_agent = if (sent.value.user_agents) |held| held.map.get(case.carries) else null;
+        if (sent.value.ips.len != 1 or !std.mem.eql(u8, case.carries, sent.value.ips[0]) or
+            carried_agent == null or !std.mem.eql(u8, "agent-a", carried_agent.?))
+        {
+            std.debug.print("{s} ({s}): the batch body held {d} addresses, the agent under {s}: {?s}\n", .{
+                case.carries,
+                case.why,
+                sent.value.ips.len,
+                case.carries,
+                carried_agent,
+            });
+            wrong = error.TestExpectedEqual;
+        }
+        for (case.ips) |ip| {
+            try std.testing.expect(batch.get(ip).? == .ok);
+        }
+    }
+    if (wrong) |err| return err;
+}
+
+// RFC 5952: lowercase hex, no leading zeros, the first longest run of two or more
+// zero groups as `::`, and no `::` for one zero group. What is no IPv6 address is
+// sent as given, for the API to judge.
+test "the text sent is RFC 5952's, and what is no IPv6 address is sent as given" {
+    const gpa = std.testing.allocator;
+    const cases = [_][2][]const u8{
+        .{ "2606:4700:0:0:1:0:0:1111", "2606:4700::1:0:0:1111" },
+        .{ "2606:4700:0:1:0:0:0:1111", "2606:4700:0:1::1111" },
+        .{ "2606:4700:4700:1:0:0:0:0", "2606:4700:4700:1::" },
+        .{ "2606:4700:0:4700:1:2:3:4", "2606:4700:0:4700:1:2:3:4" },
+        .{ "2A00:1450:4001:0801:0000:0000:0000:200E", "2a00:1450:4001:801::200e" },
+        .{ "0:0:0:0:0:ffff:808:808", "8.8.8.8" },
+        .{ "::FFFF:8.8.8.8", "8.8.8.8" },
+        .{ "8.8.8.8", "8.8.8.8" },
+        .{ "2606:4700:4700::1111%eth0", "2606:4700:4700::1111%eth0" },
+    };
+    for (cases) |case| {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        try harness.stub.routeLookup(case[0]);
+        try harness.stub.routeLookup(case[1]);
+        var client = try harness.client(.{ .retries = 0 });
+        defer client.deinit();
+
+        const result = try client.lookup(case[0]);
+        defer result.deinit();
+        errdefer std.debug.print("{s} should be sent as {s}\n", .{ case[0], case[1] });
+        try std.testing.expect(harness.stub.calledOnly(try harness.stub.printed("/{s}", .{case[1]})));
+    }
+}
+
+test "a bogon is answered locally, with the ip it was passed as" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+
+    const spelling = "FE80:0:0:0:0:0:0:1";
+    const result = try client.lookup(spelling);
+    defer result.deinit();
+    try std.testing.expect(result.is_bogon);
+    try std.testing.expectEqualStrings(spelling, result.value.ip);
+
+    var batch = try client.lookupBatch(&.{ spelling, "fe80::1" }, .{});
+    defer batch.deinit();
+    try std.testing.expectEqual(2, batch.count());
+    try std.testing.expectEqualStrings(spelling, batch.get(spelling).?.ok.value.ip);
+    try std.testing.expectEqualStrings("fe80::1", batch.get("fe80::1").?.ok.value.ip);
+    try std.testing.expectEqual(0, harness.stub.callCount());
+}
+
 test "a bogon is answered locally in the widest shape" {
     const gpa = std.testing.allocator;
     const data = try corpus.load(gpa);
