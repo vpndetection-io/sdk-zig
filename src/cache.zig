@@ -40,8 +40,15 @@ pub const Cache = struct {
         expires: Io.Timestamp,
     };
 
+    /// The longest time to live kept: `std.math.maxInt(i64)` nanoseconds, about
+    /// 292 years, as for a timeout. A longer one, `maxInt(i96)` meant as
+    /// forever included, is kept as this, since an expiry near the top of
+    /// `Io.Duration`'s i96 overflows when an answer is stored.
+    pub const max_ttl: Io.Duration = .fromNanoseconds(std.math.maxInt(i64));
+
     pub fn init(gpa: Allocator, max: usize, ttl: Io.Duration) Cache {
-        return .{ .gpa = gpa, .max = max, .ttl = ttl };
+        const kept = if (ttl.nanoseconds > max_ttl.nanoseconds) max_ttl else ttl;
+        return .{ .gpa = gpa, .max = max, .ttl = kept };
     }
 
     pub fn deinit(self: *Cache) void {
@@ -323,6 +330,34 @@ test "a capped answer stays a minute at most, and no other answer's life is cut"
             try std.testing.expect(expires.nanoseconds >= before.addDuration(want).nanoseconds);
             try std.testing.expect(expires.nanoseconds <= after.addDuration(want).nanoseconds);
         }
+    }
+}
+
+test "a ttl past 292 years is kept as 292 years, and an answer stored under it is a hit" {
+    const gpa = std.testing.allocator;
+    var threaded: Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+
+    const ttls = [_]Io.Duration{
+        .fromNanoseconds(std.math.maxInt(i96)),
+        .fromNanoseconds(@as(i96, std.math.maxInt(i64)) + 1),
+    };
+    for (ttls) |ttl| {
+        var cache: Cache = .init(gpa, 10, ttl);
+        defer cache.deinit();
+
+        // Both paths an answer is stored by: a plain put, and a flight landed.
+        cache.put(io, "1.1.1.1", "{\"ip\":\"1.1.1.1\"}");
+        const claim = try cache.claim(io, "8.8.8.8", gpa);
+        cache.land(io, "8.8.8.8", claim.lead, .{ .served = "{\"ip\":\"8.8.8.8\"}" });
+
+        for ([_][]const u8{ "1.1.1.1", "8.8.8.8" }) |key| {
+            const hit = (try cache.get(io, key, gpa)).?;
+            defer gpa.free(hit);
+            try std.testing.expect(std.mem.indexOf(u8, hit, key) != null);
+        }
+        try std.testing.expectEqual(@as(i96, std.math.maxInt(i64)), cache.ttl.nanoseconds);
     }
 }
 
