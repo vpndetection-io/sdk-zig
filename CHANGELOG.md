@@ -2,6 +2,15 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.1.1 - 2026-12-11
+
+### Fixes
+
+- Cache: a ttl past 292 years is kept as that, never overflowing ([`943b2b5`](https://github.com/vpndetection-io/sdk-zig/commit/943b2b56f98033701d6e503a1929302c4ced7673))
+- Cache: one entry for every spelling of an IPv6 address ([`f0c226a`](https://github.com/vpndetection-io/sdk-zig/commit/f0c226a622e9e139342fcbc0e5a231a82c752c71))
+- Spec 2026.12.06: a public proxy flag turns false 90 days after the last sighting ([`805bc7d`](https://github.com/vpndetection-io/sdk-zig/commit/805bc7d83dbfba41a5b56e168427ac1170353de0))
+- Spec 2026.12.05.2: a proxy flag turns false 90 days after the last sighting ([`61343fb`](https://github.com/vpndetection-io/sdk-zig/commit/61343fb8a6da6d894416298140d615f8475de30b))
+
 ## 5.1.0 - 2026-12-05
 
 ### Features
