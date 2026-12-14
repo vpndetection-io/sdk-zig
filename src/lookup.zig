@@ -198,9 +198,10 @@ pub const IspproxyDetail = struct {
     first_seen: ?[]const u8 = null,
     last_seen: ?[]const u8 = null,
     /// `high` (a proxy service is known to sell or run the address), `medium`
-    /// (it runs as a proxy server whose seller is not known) or `low` (it
-    /// shares a leased block with such addresses). Handed back as served, so a
-    /// value added later does not fail the answer.
+    /// (it runs as a proxy server that no proxy service is confirmed to sell,
+    /// `provider`, where set, naming the likely one) or `low` (it shares a
+    /// leased block with such addresses). Handed back as served, so a value
+    /// added later does not fail the answer.
     confidence: ?[]const u8 = null,
 };
 
