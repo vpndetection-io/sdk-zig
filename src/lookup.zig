@@ -40,14 +40,14 @@ pub const Answer = struct {
     is_cdn: ?bool = null,
     /// Whether an automated client uses the address: a search engine's or an AI
     /// company's crawler, an uptime monitor, an internet scanner, a webhook
-    /// sender. On a paid plan; null on the free plan.
+    /// sender. On a plan that answers it; null otherwise.
     is_bot: ?bool = null,
     is_resproxy: ?bool = null,
     is_dcproxy: ?bool = null,
     is_mobproxy: ?bool = null,
     /// Whether the address is one an ISP proxy service sells or runs on: a proxy
     /// server in a datacenter, on address space an internet service provider
-    /// registers or announces. On a paid plan; null on the free plan.
+    /// registers or announces. On a plan that answers it; null otherwise.
     is_ispproxy: ?bool = null,
     is_pubproxy: ?bool = null,
     /// Announced from many places at once. Every answer carries it.
@@ -64,17 +64,18 @@ pub const Answer = struct {
     relay: ?ClassDetail = null,
     tor: ?ClassDetail = null,
     cdn: ?ClassDetail = null,
-    /// Whose bot uses the address, on a paid plan; empty when `is_bot` is false.
+    /// Whose bot uses the address, on a plan that answers it; empty when `is_bot`
+    /// is false.
     bot: ?BotDetail = null,
     /// The agent the `user_agent` sent with the lookup names, and whether the
-    /// address bears it out; on a paid plan, and only when one was sent. A
+    /// address bears it out; on a plan that answers it, and only when one was sent. A
     /// bogon is answered locally and never carries one.
     user_agent: ?UserAgentVerdict = null,
     resproxy: ?ProxyDetail = null,
     dcproxy: ?ProxyDetail = null,
     mobproxy: ?ProxyDetail = null,
-    /// The address in ISP Proxy IP, on a paid plan; empty when `is_ispproxy` is
-    /// false.
+    /// The address in ISP Proxy IP, on a plan that answers it; empty when
+    /// `is_ispproxy` is false.
     ispproxy: ?IspproxyDetail = null,
     pubproxy: ?PubproxyDetail = null,
     carrier: ?CarrierDetail = null,
@@ -89,12 +90,12 @@ pub const Answer = struct {
     location: ?Location = null,
     /// The AS announcing the address. Every answer carries it.
     asn: ?Asn = null,
-    /// Who uses the address, on a paid plan.
+    /// Who uses the address, on a plan that answers it.
     company: ?Company = null,
     /// The name the address's reverse DNS (PTR) record points to, empty when it
     /// has none. Every answer carries it.
     hostname: ?[]const u8 = null,
-    /// Where to report abuse from the address, on a paid plan.
+    /// Where to report abuse from the address, on a plan that answers it.
     abuse: ?AbuseContact = null,
     /// On every answer to a key, false: a key past its organization's quota,
     /// or a paid key past its overage cap, is refused with a 429 rather than
@@ -308,8 +309,7 @@ pub const BitTorrentDetail = struct {
 
 /// Where the address is. The country members are on every plan, an empty string
 /// where they are not known, so none has a default and an answer missing one
-/// fails to parse; the rest are a paid plan's, null when your plan does not
-/// include them.
+/// fails to parse; the rest are null when your plan does not include them.
 pub const Location = struct {
     /// The continent code, e.g. `EU`.
     continent: []const u8,

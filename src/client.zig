@@ -39,7 +39,7 @@ pub const Options = struct {
     /// its organization's quota: `ip`, `is_bogon`, `is_vpn`, the Tor and relay
     /// members, `is_anycast`, `hostname`, country-level `location` and `asn`;
     /// past the quota each lookup fails with `error.QuotaExceeded` until the
-    /// quota resets. The Data plan answers every field. A batch needs a key on a
+    /// quota resets. A paid plan answers more fields. A batch needs a key on a
     /// paid plan.
     api_key: ?[]const u8 = null,
     base_url: []const u8 = default_base_url,
@@ -80,7 +80,7 @@ pub const CallOptions = struct {
     /// `error.BadRequest` and status 410, sent once.
     build: ?[]const u8 = null,
     /// The `User-Agent` header of the request you are deciding on, sent as
-    /// `user_agent`. With every field, on a paid plan, the answer then carries
+    /// `user_agent`. On a plan that answers it, the answer then carries
     /// `user_agent`: the agent it names, and whether the address bears that
     /// out. Read by `lookupWith` and `myIpWith`; `myEntitlementWith` refuses one
     /// with `error.BadRequest` before anything is sent. Empty is none; a longer

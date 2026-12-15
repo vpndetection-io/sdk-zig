@@ -6,8 +6,8 @@
 //! console. A free key answers the core answer on its organization's quota:
 //! `ip`, `is_bogon`, `is_vpn`, the Tor and relay members, `is_anycast`,
 //! `hostname`, country-level `location` and `asn`. Past the quota each lookup
-//! fails with `error.QuotaExceeded` until the quota resets. The Data plan
-//! answers every field. A batch needs a paid plan.
+//! fails with `error.QuotaExceeded` until the quota resets. A paid plan
+//! answers more fields. A batch needs a paid plan.
 //!
 //! ```
 //! var threaded: std.Io.Threaded = .init(gpa, .{});

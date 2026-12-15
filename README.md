@@ -24,7 +24,7 @@ Requires Zig **0.16.0**, **0.17.0** or **0.17.1**. Zig is pre-1.0 and its standa
 
 ## Usage
 
-**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io) and pass it in. A free key answers the core answer on its organization's quota: `ip`, `is_bogon`, `is_vpn`, Tor and relay detection with their detail, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup fails with `error.QuotaExceeded` until the quota resets ([below](#errors)). The Data plan answers every field, `is_bot` and the AS's `type` among them ([pricing](https://vpndetection.io/pricing)).
+**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io) and pass it in. A free key answers the core answer on its organization's quota: `ip`, `is_bogon`, `is_vpn`, Tor and relay detection with their detail, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup fails with `error.QuotaExceeded` until the quota resets ([below](#errors)). A paid plan answers more fields ([pricing](https://vpndetection.io/pricing)).
 
 ```zig
 const std = @import("std");
@@ -72,24 +72,24 @@ defer client.deinit();
 
 Everything the client hands back is allocated with the allocator you gave `init`, and is yours to free. A `Lookup` and a `Batch` each carry a `deinit`, the catalog calls return a `std.json.Parsed` that owns its arena, and `downloadUrl` and `downloadBytes` return slices. The test suite runs under `std.testing.allocator`, so a leak fails the build.
 
-### On the Data plan
+### On a paid plan
 
-The Data plan answers every field: `is_bot`, `is_hosting`, `is_cdn` and the five proxy flags as well (`is_resproxy`, `is_dcproxy`, `is_mobproxy`, `is_ispproxy` and `is_pubproxy`), the AS's `type`, and the provider (its ID and its name), confidence and last-seen detail behind each flag; `is_ispproxy` marks an ISP proxy, a proxy server in a datacenter on address space an internet service provider registers or announces, and `ispproxy` holds its `provider`, `provider_name`, `first_seen`, `last_seen` and `confidence` (`high`, `medium` or `low`), empty when the flag is false; `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, with the detail behind each (`web` is a list, one row per web service seen); `bot`, whose bot uses the address when `is_bot` is true: its operator, the bots it serves and what they do (`agents` and `categories`, lists kept in the order served), and whether the operator vouches for it (`verified`, `identity`, `verified_by`); `user_agent`, when a lookup sends the user agent of the request you are deciding on (below); the `company` using the address and its `abuse` contact; and `location` down to the city, postal code and coordinates. Its quotas differ only in how many lookups they include. A lookup fails with `error.QuotaExceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([Errors](#errors)):
+A paid plan answers more fields, each plan its own set ([pricing](https://vpndetection.io/pricing)): `is_bot`, `is_hosting`, `is_cdn` and the five proxy flags as well (`is_resproxy`, `is_dcproxy`, `is_mobproxy`, `is_ispproxy` and `is_pubproxy`), the AS's `type`, and the provider (its ID and its name), confidence and last-seen detail behind each flag; `is_ispproxy` marks an ISP proxy, a proxy server in a datacenter on address space an internet service provider registers or announces, and `ispproxy` holds its `provider`, `provider_name`, `first_seen`, `last_seen` and `confidence` (`high`, `medium` or `low`), empty when the flag is false; `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, with the detail behind each (`web` is a list, one row per web service seen); `bot`, whose bot uses the address when `is_bot` is true: its operator, the bots it serves and what they do (`agents` and `categories`, lists kept in the order served), and whether the operator vouches for it (`verified`, `identity`, `verified_by`); `user_agent`, when a lookup sends the user agent of the request you are deciding on (below); the `company` using the address and its `abuse` contact; and `location` down to the city, postal code and coordinates. A field your plan does not answer is absent from the answer. A plan's quotas differ only in how many lookups they include. A lookup fails with `error.QuotaExceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([Errors](#errors)):
 
 ```zig
 const result = try client.lookup("45.83.91.1");
 defer result.deinit();
 
 std.debug.print("{?}\n", .{result.value.is_vpn});                 // true
-std.debug.print("{}\n", .{result.value.is_hosting orelse false}); // true, on the Data plan
-std.debug.print("{s}\n", .{result.value.vpn.?.provider.?});       // nordvpn, on the Data plan
+std.debug.print("{}\n", .{result.value.is_hosting orelse false}); // true, on a plan that answers it
+std.debug.print("{s}\n", .{result.value.vpn.?.provider.?});       // nordvpn, on a plan that answers it
 ```
 
 The blanks around a key, a file's trailing newline among them, are dropped, and a key of blanks alone is no key at all. A key holding any other control character is refused: every call that would send it fails with `BadRequest` before anything leaves the client.
 
 ### The visitor's user agent
 
-Pass the `User-Agent` header of the request you are deciding on, and with every field (the Data plan) the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
+Pass the `User-Agent` header of the request you are deciding on, and on a plan that answers it, the answer carries `user_agent`: the agent it names, what kind of client that is, and whether the address bears it out (`verified`, `spoofed`, `unverifiable` or `not_bot`):
 
 ```zig
 const result = try client.lookupWith("66.249.66.1", .{ .user_agent = request_user_agent });
