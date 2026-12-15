@@ -130,8 +130,8 @@ Same answer `lookup` would give for that address, and the same cost against your
 const acct = try client.myEntitlement();
 defer acct.deinit();
 
-std.debug.print("{s}\n", .{acct.value.plan.name});       // Data, what to show
-std.debug.print("{s}\n", .{acct.value.plan.key});        // data_4, what to compare against
+std.debug.print("{s}\n", .{acct.value.plan.name});       // the plan's name, what to show
+std.debug.print("{s}\n", .{acct.value.plan.key});        // the plan's key, what to compare against
 std.debug.print("{d}\n", .{acct.value.usage.requests});  // 580
 std.debug.print("{s}\n", .{acct.value.usage.window_end}); // when the quota resets
 ```
