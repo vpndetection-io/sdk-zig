@@ -36,8 +36,8 @@ pub const Tier = enum {
     }
 
     /// What this rung promises against whichever observable rung sits below it.
-    /// The first paid tier serves strictly more than no key; every paid plan
-    /// answers the same fields, so a higher paid tier only keeps what the one
+    /// The first paid tier serves strictly more than no key; each paid plan
+    /// answers its tier's fields, but a higher paid tier need only keep what the one
     /// under it serves. The free rung's key is on the free plan: its answer is the
     /// core answer on its organization's quota, so it promises nothing here and is
     /// never the rung a later one is compared against.
