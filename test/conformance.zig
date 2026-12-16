@@ -790,7 +790,7 @@ fn raised(result: vpndetection.CallError!vpndetection.Lookup, name: []const u8) 
 }
 
 /// The message every SDK raises a capped answer with, pinned here word for word.
-const capped_message = "the organization's lookups with every field are used; this answer has the basics";
+const capped_message = "the organization's quota is used up; this answer has the basics";
 
 fn errorOf(result: vpndetection.CallError!vpndetection.Lookup, name: []const u8) vpndetection.CallError {
     if (result) |answer| {

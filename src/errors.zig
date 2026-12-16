@@ -77,7 +77,7 @@ pub fn kindName(err: CallError) []const u8 {
 
 /// What a lookup raises `QuotaExceeded` with when the answer it got is capped,
 /// its message exactly as every SDK words it: no figure, no plan.
-pub const capped_message = "the organization's lookups with every field are used; this answer has the basics";
+pub const capped_message = "the organization's quota is used up; this answer has the basics";
 
 /// A response status, and the presence of `Retry-After`, are the whole
 /// classification.

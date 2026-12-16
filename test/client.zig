@@ -1454,7 +1454,7 @@ const basics_answer =
     \\"hostname":"one.one.one.one","cap_reached":true}
 ;
 
-const capped_message = "the organization's lookups with every field are used; this answer has the basics";
+const capped_message = "the organization's quota is used up; this answer has the basics";
 
 /// A call that raised `QuotaExceeded` for a capped answer: the error as the
 /// corpus names it, status 200, no retry, and the basics in the diagnostics.
