@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.1.2 - 2026-12-18
+
+### Fixes
+
+- Close a connection whose answer arrives in an encoding not offered ([`b646430`](https://github.com/vpndetection-io/sdk-zig/commit/b646430f2dc04e4b5ab787ef3dbf596a23b53a38))
+- Refuse a string member sent as an array ([`76acfe4`](https://github.com/vpndetection-io/sdk-zig/commit/76acfe44e548ed5ba9b64386003a18dc8348e4d8))
+- Capped answer: say the organization's quota is used up ([`ef92646`](https://github.com/vpndetection-io/sdk-zig/commit/ef92646e7a283a12d28db0aae0a45b61c88df987))
+- Spec 2026.12.14.3: a paid plan answers its own fields ([`ab687bf`](https://github.com/vpndetection-io/sdk-zig/commit/ab687bf4d1280de74dff1f460ddecc3bbacf931c))
+- Spec 2026.12.14: an ISP proxy's medium confidence names no confirmed seller ([`f2c9232`](https://github.com/vpndetection-io/sdk-zig/commit/f2c923292bace7500a971329bc36aefdce2dc905))
+
 ## 5.1.1 - 2026-12-11
 
 ### Fixes
