@@ -336,6 +336,41 @@ test "a numeric string where an integer is due is an ordinary error" {
     }
 }
 
+// `std.json` reads an array of byte values into a string member, so through
+// 5.1.1 `"access_token":[]` returned an empty token and `[109]` an "m". It is
+// the wrong type, as in every other SDK.
+test "an array of byte values where a string is due is an ordinary error" {
+    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const cases = [_]struct { operation: []const u8, member: []const u8, value: []const u8, requests: usize }{
+        .{ .operation = "exchangeDeviceCode", .member = "access_token", .value = "[]", .requests = 1 },
+        .{ .operation = "exchangeRefreshToken", .member = "access_token", .value = "[109]", .requests = 1 },
+        .{ .operation = "deviceAuthorization", .member = "user_code", .value = "[]", .requests = 3 },
+        .{ .operation = "metadata", .member = "issuer", .value = "[104]", .requests = 3 },
+    };
+    for (cases) |case| {
+        var body = try std.json.parseFromSliceLeaky(std.json.Value, arena, every_required_member, .{});
+        try body.object.put(arena, case.member, try std.json.parseFromSliceLeaky(std.json.Value, arena, case.value, .{}));
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        try routeEveryPath(harness, .ok(try corpus.json(arena, body)));
+        var client = try harness.client(.{ .retries = 2 });
+        defer client.deinit();
+
+        var diagnostics: vpndetection.Diagnostics = .{};
+        const args: corpus.OauthArgs = .{ .deviceCode = "x", .refreshToken = "x" };
+        const outcome = callOperationWith(&client, case.operation, args, &diagnostics);
+        std.testing.expectError(error.ServerError, outcome) catch |err| {
+            std.debug.print("{s} {s} {s}\n", .{ case.operation, case.member, case.value });
+            return err;
+        };
+        try std.testing.expectEqual(@as(?u16, 200), diagnostics.status);
+        try std.testing.expectEqual(case.requests, harness.stub.callCount());
+    }
+}
+
 // Discovery and device authorization take the client's retries, so a 2xx they
 // cannot read is sent again like a 5xx; an exchange spends what it presents and
 // is sent once. Either way it is `error.ServerError` with the status kept.

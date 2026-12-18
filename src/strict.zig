@@ -126,7 +126,10 @@ fn conforms(comptime T: type, value: Value) bool {
         .int, .float => return value != .string,
         .optional => |optional| return value == .null or conforms(optional.child, value),
         .pointer => |pointer| {
-            if (pointer.size != .slice or pointer.child == u8) return true;
+            if (pointer.size != .slice) return true;
+            // `std.json` reads an array of byte values into a string member
+            // (`[65]` as "A", `[]` as ""), which skips a date's form too.
+            if (pointer.child == u8) return value == .string;
             const array = switch (value) {
                 .array => |array| array,
                 else => return true,
