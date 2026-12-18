@@ -38,6 +38,9 @@ pub const Route = struct {
     /// On `/batch`, sent as it is rather than shaping only the pace of the
     /// answer the stub builds, so a test can serve a chunk no client can read.
     verbatim: bool = false,
+    /// Leaves out `Connection: close` and keeps the connection open after the
+    /// answer until teardown, as an origin that keeps connections alive does.
+    keep_alive: bool = false,
 
     pub const Header = struct { name: []const u8, value: []const u8 };
 
@@ -481,7 +484,8 @@ fn writeResponse(self: *Stub, stream: Io.net.Stream, answer: Route) !void {
     }
     const length = answer.promised_length orelse answer.body.len;
     try out.print("HTTP/1.1 {d} X\r\nContent-Type: application/json\r\n", .{answer.status});
-    try out.print("Content-Length: {d}\r\nConnection: close\r\n", .{length});
+    try out.print("Content-Length: {d}\r\n", .{length});
+    if (!answer.keep_alive) try out.writeAll("Connection: close\r\n");
     for (answer.headers) |header| {
         try out.print("{s}: {s}\r\n", .{ header.name, header.value });
     }
@@ -498,6 +502,10 @@ fn writeResponse(self: *Stub, stream: Io.net.Stream, answer: Route) !void {
     } else {
         try out.writeAll(answer.body);
         try out.flush();
+    }
+    if (answer.keep_alive) {
+        _ = self.pause(.fromSeconds(10));
+        return;
     }
     // A promised body that is never written would leave the client waiting for
     // the rest of it, so the connection is closed instead: whoever followed the

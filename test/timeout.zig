@@ -197,6 +197,34 @@ test "every call honors its own timeout" {
     }
 }
 
+// std refuses a head in an encoding the request did not offer before it reads
+// the body's length, and through 5.1.1 the request then drained the body to the
+// end of the connection, so an origin keeping it open held every attempt to its
+// deadline. One call for each of the places that read a head.
+test "an answer in an encoding the request did not offer fails at once on a connection kept open" {
+    const gpa = std.testing.allocator;
+    for ([_]Call{ .lookup, .oauth_metadata, .download_url, .download }) |call| {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        try call.encode(harness);
+        var client = try harness.client(.{ .api_key = "key", .retries = 0, .timeout = .fromMilliseconds(3000) });
+        defer client.deinit();
+
+        var diagnostics: Diagnostics = .{};
+        const start = Io.Clock.awake.now(harness.io());
+        const outcome = call.run(&client, .fromMilliseconds(3000), &diagnostics);
+        const took_ms = since(harness, start);
+        std.testing.expectError(error.Network, outcome) catch |err| {
+            std.debug.print("{s}: {s}\n", .{ @tagName(call), diagnostics.message() });
+            return err;
+        };
+        if (took_ms >= 1000) {
+            std.debug.print("{s} held its attempt {d} ms\n", .{ @tagName(call), took_ms });
+            return error.TestUnexpectedResult;
+        }
+    }
+}
+
 // One deadline for the whole call would leave the retry none to spend.
 test "each retry gets the whole bound again" {
     const gpa = std.testing.allocator;
@@ -343,6 +371,39 @@ const Call = enum {
                 try stub.route("/oauth/token", stalledBody("{\"access_token\":\"x\"}"));
             },
             .revoke => try stub.route("/oauth/revoke", stalledBody("{\"revoked\":true}")),
+        }
+    }
+
+    /// An answer complete on the wire, in an encoding the request did not
+    /// offer, on a connection the stub keeps open.
+    fn encode(call: Call, harness: *Harness) !void {
+        const stub = harness.stub;
+        const arena = stub.arena.allocator();
+        const br = try arena.dupe(Route.Header, &.{.{ .name = "Content-Encoding", .value = "br" }});
+        switch (call) {
+            .lookup => try stub.route("/" ++ ip, .{ .body = lookup_body, .headers = br, .keep_alive = true }),
+            .oauth_metadata => {
+                try stub.route("/.well-known/oauth-authorization-server", .{
+                    .body = "{\"issuer\":\"x\"}",
+                    .headers = br,
+                    .keep_alive = true,
+                });
+            },
+            .download_url => {
+                var url_buffer: [64]u8 = undefined;
+                const location = try stub.printed("{s}" ++ storage_path, .{stub.baseUrl(&url_buffer)});
+                const headers = try arena.dupe(Route.Header, &.{
+                    .{ .name = "Location", .value = location },
+                    .{ .name = "Content-Encoding", .value = "br" },
+                });
+                try stub.route("/api/v1/database/download", .{ .status = 302, .headers = headers, .keep_alive = true });
+            },
+            // The transfer offers identity alone, so gzip is refused there.
+            .download => {
+                const gzip = try arena.dupe(Route.Header, &.{.{ .name = "Content-Encoding", .value = "gzip" }});
+                try routeDownload(harness, .{ .body = "0123456789abcdef", .headers = gzip, .keep_alive = true });
+            },
+            else => unreachable,
         }
     }
 

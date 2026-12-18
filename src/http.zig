@@ -355,7 +355,7 @@ pub const Transport = struct {
 
         var request = try self.open(url, diag);
         defer request.deinit();
-        var response = request.receiveHead(&.{}) catch |err| return fail(diag, err);
+        var response = try readHead(&request, diag);
         return readJson(&response, gpa, self.http.io, diag);
     }
 
@@ -377,7 +377,7 @@ pub const Transport = struct {
         var request = try self.openPost(url, diag);
         defer request.deinit();
         request.sendBodyComplete(payload) catch |err| return fail(diag, err);
-        var response = request.receiveHead(&.{}) catch |err| return fail(diag, err);
+        var response = try readHead(&request, diag);
         return readJson(&response, gpa, self.http.io, diag);
     }
 
@@ -415,7 +415,7 @@ pub const Transport = struct {
         } else {
             request.sendBodiless() catch |err| return fail(diag, err);
         }
-        var response = request.receiveHead(&.{}) catch |err| return fail(diag, err);
+        var response = try readHead(&request, diag);
 
         const status = @intFromEnum(response.head.status);
         diag.status = status;
@@ -478,7 +478,7 @@ pub const Transport = struct {
 
         var request = try self.open(url, diag);
         defer request.deinit();
-        var response = request.receiveHead(&.{}) catch |err| return fail(diag, err);
+        var response = try readHead(&request, diag);
 
         const status = @intFromEnum(response.head.status);
         diag.status = status;
@@ -600,6 +600,18 @@ pub const Transport = struct {
         return url.toOwnedSlice(gpa);
     }
 
+    /// The head of the answer to `request`. One std refuses, as it does an
+    /// encoding the request did not offer, leaves a body with no length to skip
+    /// it by, and `deinit` would then drain a GET's to the end of the
+    /// connection, which an origin keeping it open ends only at the deadline: the
+    /// connection is dropped instead, so the attempt fails at once.
+    fn readHead(request: *std.http.Client.Request, diag: *Diagnostics) errors.Error!std.http.Client.Response {
+        return request.receiveHead(&.{}) catch |err| {
+            if (request.connection) |connection| connection.closing = true;
+            return fail(diag, err);
+        };
+    }
+
     /// A transport failure is worth another attempt whatever its cause, so every
     /// one of them is `error.Network` and the specific cause goes to the
     /// diagnostics rather than into the error set.
@@ -645,7 +657,7 @@ pub const Transfer = struct {
         self.request = try transport.openWith(url, .omit, .identity_only, diag);
         errdefer self.request.deinit();
 
-        self.response = self.request.receiveHead(&.{}) catch |err| return Transport.fail(diag, err);
+        self.response = try Transport.readHead(&self.request, diag);
         const status = @intFromEnum(self.response.head.status);
         diag.status = status;
         const retry_after = readRetryAfter(self.response.head, transport.http.io);
