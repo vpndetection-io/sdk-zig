@@ -1,9 +1,9 @@
-# [<img src="https://s3.vpndetection.io/vpndetection-public/brand/mark.svg" alt="VPNDetection" height="28"/>](https://vpndetection.io/) VPNDetection Zig Client Library
+# [<img src="https://s3.vpndetection.io/vpndetection-public/brand/mark.svg" alt="VPNDetection" height="28"/>](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-zig) VPNDetection Zig Client Library
 
 [![CI](https://github.com/vpndetection-io/sdk-zig/actions/workflows/ci.yml/badge.svg)](https://github.com/vpndetection-io/sdk-zig/actions/workflows/ci.yml)
 [![license](https://img.shields.io/github/license/vpndetection-io/sdk-zig.svg)](LICENSE)
 
-The official Zig client library for the [VPNDetection](https://vpndetection.io) API.
+The official Zig client library for the [VPNDetection](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-zig) API.
 
 It tells you whether an IP address is a VPN, residential proxy, Tor node, relay or hosting server.
 
@@ -24,7 +24,7 @@ Requires Zig **0.16.0**, **0.17.0** or **0.17.1**. Zig is pre-1.0 and its standa
 
 ## Usage
 
-**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io) and pass it in. A free key returns the core fields on its organization's quota: `ip`, `is_bogon`, `is_vpn`, Tor and relay detection with their detail, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup fails with `error.QuotaExceeded` until the quota resets ([below](#errors)). A paid plan answers more fields ([pricing](https://vpndetection.io/pricing)).
+**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-zig) and pass it in. A free key returns the core fields on its organization's quota: `ip`, `is_bogon`, `is_vpn`, Tor and relay detection with their detail, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup fails with `error.QuotaExceeded` until the quota resets ([below](#errors)). A paid plan answers more fields ([pricing](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-zig)).
 
 ```zig
 const std = @import("std");
@@ -74,7 +74,7 @@ Everything the client hands back is allocated with the allocator you gave `init`
 
 ### On a paid plan
 
-A paid plan answers more fields, each plan its own set ([pricing](https://vpndetection.io/pricing)): `is_bot`, `is_hosting`, `is_cdn` and the five proxy flags as well (`is_resproxy`, `is_dcproxy`, `is_mobproxy`, `is_ispproxy` and `is_pubproxy`), the AS's `type`, and the provider (its ID and its name), confidence and last-seen detail behind each flag; `is_ispproxy` marks an ISP proxy, a proxy server in a datacenter on address space an internet service provider registers or announces, and `ispproxy` holds its `provider`, `provider_name`, `first_seen`, `last_seen` and `confidence` (`high`, `medium` or `low`), empty when the flag is false; `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, with the detail behind each (`web` is a list, one row per web service seen); `bot`, whose bot uses the address when `is_bot` is true: its operator, the bots it serves and what they do (`agents` and `categories`, lists kept in the order served), and whether the operator vouches for it (`verified`, `identity`, `verified_by`); `user_agent`, when a lookup sends the user agent of the request you are deciding on (below); the `company` using the address and its `abuse` contact; and `location` down to the city, postal code and coordinates. A field your plan does not answer is absent from the answer. A plan's quotas differ only in how many lookups they include. A lookup fails with `error.QuotaExceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([Errors](#errors)):
+A paid plan answers more fields, each plan its own set ([pricing](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-zig)): `is_bot`, `is_hosting`, `is_cdn` and the five proxy flags as well (`is_resproxy`, `is_dcproxy`, `is_mobproxy`, `is_ispproxy` and `is_pubproxy`), the AS's `type`, and the provider (its ID and its name), confidence and last-seen detail behind each flag; `is_ispproxy` marks an ISP proxy, a proxy server in a datacenter on address space an internet service provider registers or announces, and `ispproxy` holds its `provider`, `provider_name`, `first_seen`, `last_seen` and `confidence` (`high`, `medium` or `low`), empty when the flag is false; `is_carrier`, `is_satellite`, `is_ssh`, `is_smtp`, `is_web`, `is_dns_resolver` and `is_bittorrent`, with the detail behind each (`web` is a list, one row per web service seen); `bot`, whose bot uses the address when `is_bot` is true: its operator, the bots it serves and what they do (`agents` and `categories`, lists kept in the order served), and whether the operator vouches for it (`verified`, `identity`, `verified_by`); `user_agent`, when a lookup sends the user agent of the request you are deciding on (below); the `company` using the address and its `abuse` contact; and `location` down to the city, postal code and coordinates. A field your plan does not answer is absent from the answer. A plan's quotas differ only in how many lookups they include. A lookup fails with `error.QuotaExceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([Errors](#errors)):
 
 ```zig
 const result = try client.lookup("45.83.91.1");
@@ -377,7 +377,7 @@ There are official VPNDetection client libraries available for many languages in
 
 VPN Detection API: Accurate anonymity detection identifying VPNs, residential proxies, hosting servers, Tor nodes, CDNs, relays and more.
 
-[<picture><source media="(prefers-color-scheme: dark)" srcset="https://s3.vpndetection.io/vpndetection-public/brand/logo-dark.svg"><img src="https://s3.vpndetection.io/vpndetection-public/brand/logo.svg" alt="VPNDetection" height="40"/></picture>](https://vpndetection.io/)
+[<picture><source media="(prefers-color-scheme: dark)" srcset="https://s3.vpndetection.io/vpndetection-public/brand/logo-dark.svg"><img src="https://s3.vpndetection.io/vpndetection-public/brand/logo.svg" alt="VPNDetection" height="40"/></picture>](https://vpndetection.io/?utm_source=readme&utm_medium=referral&utm_campaign=sdk-zig)
 
 ## License
 
