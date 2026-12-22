@@ -456,6 +456,54 @@ test "isBogon is on the client and agrees with the standalone function" {
 // The single most important semantic in the library, asserted natively rather
 // than through the corpus's JSON view: a plan that omits a field leaves it
 // null, and a plan that includes it answers false.
+// A link-local peer arrives as `fe80::1%eth0`, and the API refuses a zone with a 400.
+test "a zoned bogon is answered locally, under the text it was passed as" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    var client = try harness.client(.{});
+    defer client.deinit();
+
+    const zoned = [_][]const u8{ "fe80::1%eth0", "::1%lo", "fe80::1%12", "::ffff:10.0.0.1%eth0" };
+    for (zoned) |ip| {
+        const result = try client.lookup(ip);
+        defer result.deinit();
+        try std.testing.expect(result.is_bogon);
+        try std.testing.expectEqualStrings(ip, result.value.ip);
+    }
+    var batch = try client.lookupBatch(&zoned, .{});
+    defer batch.deinit();
+    for (zoned) |ip| {
+        const entry = batch.get(ip) orelse return error.TestUnexpectedResult;
+        try std.testing.expect(entry.ok.is_bogon);
+        try std.testing.expectEqualStrings(ip, entry.ok.value.ip);
+    }
+    try std.testing.expectEqual(0, harness.stub.callCount());
+}
+
+test "a zone does not change what is sent for an address that is no bogon" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    var client = try harness.client(.{});
+    defer client.deinit();
+
+    const sent = [_][2][]const u8{
+        .{ "2606:4700:4700::1111%eth0", "/2606%3A4700%3A4700%3A%3A1111%25eth0" },
+        .{ "::ffff:8.8.8.8%eth0", "/%3A%3Affff%3A8.8.8.8%25eth0" },
+        .{ "10.0.0.1%eth0", "/10.0.0.1%25eth0" },
+        .{ "fe80::1%", "/fe80%3A%3A1%25" },
+    };
+    // The stub has no route for any of them, so each is its 404.
+    for (sent) |case| {
+        try std.testing.expectError(error.BadRequest, client.lookup(case[0]));
+    }
+    try std.testing.expectEqual(sent.len, harness.stub.callCount());
+    for (sent, harness.stub.seen()) |case, call| {
+        try std.testing.expectEqualStrings(case[1], call.target);
+    }
+}
+
 test "absent and false are different values" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
