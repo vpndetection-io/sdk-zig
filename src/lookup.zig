@@ -191,17 +191,17 @@ pub const ProxyDetail = struct {
 /// object is empty when `is_ispproxy` is false. It has no hit counts: it is its
 /// own shape, not `ProxyDetail`.
 pub const IspproxyDetail = struct {
-    /// The proxy network's ID, an empty string where unattributed.
+    /// The proxy network's ID, or an empty string where unattributed, and the
+    /// likely one below `high` confidence.
     provider: ?[]const u8 = null,
     /// The name the provider catalog gives `provider`, empty where it names
     /// none or the address is unattributed.
     provider_name: ?[]const u8 = null,
     first_seen: ?[]const u8 = null,
     last_seen: ?[]const u8 = null,
-    /// `high` (a proxy service is known to sell or run the address), `medium`
-    /// (it runs as a proxy server that no proxy service is confirmed to sell,
-    /// `provider`, where set, naming the likely one) or `low` (it shares a
-    /// leased block with such addresses). Handed back as served, so a value
+    /// How sure we are that the address is an ISP proxy: `high` where we're
+    /// sure, `medium` where it likely is, and `low` where it may be, on
+    /// evidence too weak to block it on alone. Handed back as served, so a value
     /// added later does not fail the answer.
     confidence: ?[]const u8 = null,
 };
