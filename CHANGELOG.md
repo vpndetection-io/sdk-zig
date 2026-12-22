@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.1.3 - 2026-12-22
+
+### Fixes
+
+- Judge a zoned IPv6 address without its zone ([`584e849`](https://github.com/vpndetection-io/sdk-zig/commit/584e8496e327fb9dcb5fda03a042623eeb30915f))
+- Keep the API's longest error messages whole ([`dd89b32`](https://github.com/vpndetection-io/sdk-zig/commit/dd89b32d8ca678cb45afd4b203847aff7843d244))
+- Spec 2026.12.22: the ISP proxy confidence levels reworded ([`ee6737c`](https://github.com/vpndetection-io/sdk-zig/commit/ee6737c55995655bbb3e42c678ab405264a0983c))
+
 ## 5.1.2 - 2026-12-18
 
 ### Fixes
