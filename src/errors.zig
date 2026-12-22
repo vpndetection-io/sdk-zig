@@ -134,10 +134,10 @@ pub const Diagnostics = struct {
     error_description_buf: [max_message_len]u8 = undefined,
     error_description_len: ?usize = null,
 
-    /// Long enough for every message the API sends, and short enough that a
-    /// batch of a hundred thousand addresses can afford one per entry. A longer
-    /// message is truncated rather than allocated.
-    pub const max_message_len = 128;
+    /// Long enough for every message the API sends, a link in it kept whole, and
+    /// short enough that a batch of a hundred thousand addresses can afford one
+    /// per entry. A longer message is truncated rather than allocated.
+    pub const max_message_len = 256;
     /// Longer than every code RFC 6749 and RFC 8628 define.
     pub const max_error_code_len = 48;
 

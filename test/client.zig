@@ -162,7 +162,8 @@ test "a spent quota is never retried" {
 // `Retry-After`, on the address lookup and on a batch of that one address alike:
 // sent once whatever the retries, `quota_exceeded`, and the API's own words kept
 // for the caller, which names the free key that answers on.
-const day_spent_message = "lookups without an API key are used up for today; a free key answers on: https://app.vpndetection.io/auth/signup";
+const day_spent_message = "lookups without an API key from this address are used up until 00:00 UTC; a free key answers on: " ++
+    "https://app.vpndetection.io/auth/signup?utm_source=api&utm_medium=referral&utm_campaign=keyless-limit";
 const day_spent_body = "{\"error\":\"" ++ day_spent_message ++ "\"}";
 
 test "a keyless lookup past the day's allowance is sent once and keeps the API's message" {
