@@ -248,7 +248,7 @@ pub const Client = struct {
         const cache = if (self.cache) |*cache| cache else return self.serve(carried, carried, options, timeout, diag, null);
         // Cached and shared on the address and the agent together.
         const key = try pairKey(self.gpa, carried, agent);
-        defer if (agent.len > 0) self.gpa.free(key);
+        defer if (key.ptr != carried.ptr) self.gpa.free(key);
         // Callers that miss at the same moment share one request: the first
         // leads it under its own options, the rest wait for its answer or its
         // failure. One whose leader was canceled asks again.
@@ -315,7 +315,12 @@ pub const Client = struct {
         var path: std.ArrayList(u8) = .empty;
         defer path.deinit(self.gpa);
         try path.append(self.gpa, '/');
-        try http.appendEncoded(self.gpa, &path, carried);
+        // Bare, "." and ".." name another path.
+        if (std.mem.eql(u8, carried, ".") or std.mem.eql(u8, carried, "..")) {
+            try path.appendSlice(self.gpa, if (carried.len == 1) "%2E" else "%2E%2E");
+        } else {
+            try http.appendEncoded(self.gpa, &path, carried);
+        }
 
         var slot: [1]http.Transport.Param = undefined;
         const attempt: LookupAttempt = .{
@@ -532,7 +537,7 @@ pub const Client = struct {
             const agent = options.user_agents.get(key) orelse "";
             try agents.append(self.gpa, agent);
             const pair = try pairKey(self.gpa, address, agent);
-            if (agent.len > 0) {
+            if (pair.ptr != address.ptr) {
                 errdefer self.gpa.free(pair);
                 try owned.append(self.gpa, pair);
             }
@@ -549,6 +554,14 @@ pub const Client = struct {
             }
             if (bogon.isBogon(address)) {
                 batch.entries.values()[index] = .{ .ok = try lookup_mod.bogonLookup(self.gpa, address) };
+                continue;
+            }
+            // No JSON body can carry it, and it is no address: its own error,
+            // never that of the addresses sent beside it.
+            if (!std.unicode.utf8ValidateSlice(address)) {
+                var diag: Diagnostics = .{};
+                diag.setMessage("the address is not UTF-8, so it is no IP address");
+                batch.entries.values()[index] = .{ .failed = .{ .err = error.BadRequest, .diagnostics = diag } };
                 continue;
             }
             if (chunked.contains(address)) {
@@ -722,11 +735,19 @@ pub const Client = struct {
         // included.
         var agents: std.json.ArrayHashMap([]const u8) = .{};
         defer agents.deinit(self.gpa);
+        // std writes a string that is not UTF-8 as an array of numbers, which
+        // refuses the whole body, and a visitor writes any byte in a
+        // `User-Agent`: each such byte goes as U+FFFD.
+        var repaired: std.heap.ArenaAllocator = .init(self.gpa);
+        defer repaired.deinit();
         for (indexes) |index| {
             try addresses.append(self.gpa, work.keys[index]);
-            if (work.agents[index].len > 0) {
-                try agents.map.put(self.gpa, work.keys[index], work.agents[index]);
+            var agent = work.agents[index];
+            if (agent.len == 0) continue;
+            if (!std.unicode.utf8ValidateSlice(agent)) {
+                agent = try std.fmt.allocPrint(repaired.allocator(), "{f}", .{std.unicode.fmtUtf8(agent)});
             }
+            try agents.map.put(self.gpa, work.keys[index], agent);
         }
         // `user_agents` goes only with a chunk where some address carries one,
         // never empty or null.
@@ -1064,13 +1085,13 @@ fn agentQuery(agent: ?[]const u8, slot: *[1]http.Transport.Param) []const http.T
     return slot;
 }
 
-/// What an answer is cached and shared under: the address alone without an
-/// agent, which the caller then owns nothing of, and otherwise the address and
-/// the agent, which the caller frees. An address holds no space, so the first
-/// one ends it.
+/// What an answer is cached and shared under: `address` itself where it comes
+/// with no agent and holds no space, as every address does, and otherwise a copy
+/// the caller frees, led by the address's length, so that no two addresses and
+/// agents spell one key.
 fn pairKey(gpa: Allocator, address: []const u8, agent: []const u8) Allocator.Error![]const u8 {
-    if (agent.len == 0) return address;
-    return std.fmt.allocPrint(gpa, "{s} {s}", .{ address, agent });
+    if (agent.len == 0 and std.mem.indexOfScalar(u8, address, ' ') == null) return address;
+    return std.fmt.allocPrint(gpa, "{d} {s}{s}", .{ address.len, address, agent });
 }
 
 /// A member of a JSON object that is itself an object, or null.
