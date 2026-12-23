@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.1.4 - 2026-12-23
+
+### Fixes
+
+- An address no request can carry as written is refused alone and sent whole ([`a30e54a`](https://github.com/vpndetection-io/sdk-zig/commit/a30e54a4f36783d0888e9eced98a8f726f520bda))
+- A connection whose write failed is closed rather than reused ([`7404b8b`](https://github.com/vpndetection-io/sdk-zig/commit/7404b8bc7d9c8f4d0637fcbc6f690758395cb550))
+- Spec 2026.12.22.2: a spent quota, in place of an allowance ([`0db2461`](https://github.com/vpndetection-io/sdk-zig/commit/0db2461d18c7cca1e7c76c4c639a4fc98d58db90))
+
 ## 5.1.3 - 2026-12-22
 
 ### Fixes
