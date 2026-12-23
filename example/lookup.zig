@@ -1,4 +1,4 @@
-//! The library's smallest useful program, and the one the README opens with.
+//! The library's smallest useful program.
 //!
 //!     zig build example
 //!     VPNDETECTION_API_KEY=... ./zig-out/bin/lookup 45.83.91.1

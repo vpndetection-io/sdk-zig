@@ -42,7 +42,7 @@ pub fn build(b: *std.Build) void {
             .imports = &.{.{ .name = "vpndetection", .module = vpndetection }},
         }),
     });
-    // Built by CI so the program the README opens with cannot go stale.
+    // Built by CI so that the program cannot go stale.
     const example_step = b.step("example", "Build the example program into zig-out/bin");
     example_step.dependOn(&b.addInstallArtifact(example, .{}).step);
 
