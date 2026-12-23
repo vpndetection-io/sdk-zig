@@ -141,15 +141,15 @@ test "retries are configurable per call" {
     try std.testing.expectEqual(3, harness.stub.callCount());
 }
 
-// A 429 with no Retry-After is a spent allowance, and retrying it is hammering
-// a quota that will not recover until its window rolls over.
+// A 429 with no Retry-After is a spent quota, and retrying it is hammering a
+// quota that will not answer again until it resets.
 test "a spent quota is never retried" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
     try harness.stub.route("/9.9.9.9", .{
         .status = 429,
-        .body = "{\"error\":\"request allowance exceeded\"}",
+        .body = "{\"error\":\"the quota is used until it resets\"}",
     });
 
     var client = try harness.client(.{ .cache = null, .retries = 5 });
@@ -158,19 +158,20 @@ test "a spent quota is never retried" {
     try std.testing.expectEqual(1, harness.stub.callCount());
 }
 
-// A lookup with no key past its address's lookups for the day is a 429 without
-// `Retry-After`, on the address lookup and on a batch of that one address alike:
-// sent once whatever the retries, `quota_exceeded`, and the API's own words kept
-// for the caller, which names the free key that answers on.
-const day_spent_message = "lookups without an API key from this address are used up until 00:00 UTC; a free key answers on: " ++
-    "https://app.vpndetection.io/auth/signup?utm_source=api&utm_medium=referral&utm_campaign=keyless-limit";
-const day_spent_body = "{\"error\":\"" ++ day_spent_message ++ "\"}";
+// A lookup with no key past its address's quota is a 429 without `Retry-After`,
+// on the address lookup and on a batch of that one address alike: sent once
+// whatever the retries, `quota_exceeded`, and the API's own words kept whole for
+// the caller, the link to the free key that answers on included.
+const keyless_spent_message = "this address's quota without an API key is used until it resets; " ++
+    "a free key answers on: https://app.vpndetection.io/auth/signup" ++
+    "?utm_source=api&utm_medium=referral&utm_campaign=keyless-limit";
+const keyless_spent_body = "{\"error\":\"" ++ keyless_spent_message ++ "\"}";
 
-test "a keyless lookup past the day's allowance is sent once and keeps the API's message" {
+test "a keyless lookup past its quota is sent once and keeps the API's message" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
-    try harness.stub.route("/9.9.9.9", .{ .status = 429, .body = day_spent_body });
+    try harness.stub.route("/9.9.9.9", .{ .status = 429, .body = keyless_spent_body });
 
     var client = try harness.client(.{ .cache = null, .retries = 5 });
     defer client.deinit();
@@ -178,18 +179,18 @@ test "a keyless lookup past the day's allowance is sent once and keeps the API's
     const err = client.lookupWith("9.9.9.9", .{ .diagnostics = &diagnostics });
     try std.testing.expectError(error.QuotaExceeded, err);
     try std.testing.expectEqual(1, harness.stub.callCount());
-    try std.testing.expectEqualStrings(day_spent_message, diagnostics.message());
+    try std.testing.expectEqualStrings(keyless_spent_message, diagnostics.message());
     try std.testing.expectEqual(@as(?u16, 429), diagnostics.status);
     try std.testing.expectEqual(@as(?u64, null), diagnostics.retry_after_s);
     try std.testing.expect(!vpndetection.isRetryable(error.QuotaExceeded));
     try std.testing.expectEqualStrings("quota_exceeded", vpndetection.kindName(error.QuotaExceeded));
 }
 
-test "a keyless batch past the day's allowance is sent once and keeps the API's message" {
+test "a keyless batch past its quota is sent once and keeps the API's message" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
-    try harness.stub.route("/batch", .{ .status = 429, .body = day_spent_body, .verbatim = true });
+    try harness.stub.route("/batch", .{ .status = 429, .body = keyless_spent_body, .verbatim = true });
 
     var client = try harness.client(.{ .cache = null, .retries = 5 });
     defer client.deinit();
@@ -201,9 +202,31 @@ test "a keyless batch past the day's allowance is sent once and keeps the API's 
         .failed => |failed| failed,
     };
     try std.testing.expectEqual(error.QuotaExceeded, failure.err);
-    try std.testing.expectEqualStrings(day_spent_message, failure.diagnostics.message());
+    try std.testing.expectEqualStrings(keyless_spent_message, failure.diagnostics.message());
     try std.testing.expectEqual(@as(?u16, 429), failure.diagnostics.status);
     try std.testing.expectEqual(@as(?u64, null), failure.diagnostics.retry_after_s);
+}
+
+// The API refuses a spent quota on a batch entry by entry, inside a 200.
+test "a keyless batch entry past its quota keeps the API's message whole" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const body = "{\"results\":{},\"errors\":{\"9.9.9.9\":{\"status\":429,\"error\":\"" ++
+        keyless_spent_message ++ "\"}}}";
+    try harness.stub.route("/batch", .{ .body = body, .verbatim = true });
+
+    var client = try harness.client(.{ .cache = null, .retries = 5 });
+    defer client.deinit();
+    var batch = try client.lookupBatch(&.{"9.9.9.9"}, .{});
+    defer batch.deinit();
+    try std.testing.expectEqual(1, harness.stub.callCount());
+    const failure = switch (batch.get("9.9.9.9").?) {
+        .ok => return error.TestUnexpectedResult,
+        .failed => |failed| failed,
+    };
+    try std.testing.expectEqual(error.QuotaExceeded, failure.err);
+    try std.testing.expectEqualStrings(keyless_spent_message, failure.diagnostics.message());
 }
 
 test "a rate limit is retried after the server supplied wait" {
@@ -1502,7 +1525,7 @@ test "a batch entry without the AS's type is read, and one with a null type fail
     }
 }
 
-// A key past its organization's allowance gets the basics: no `is_vpn`, no AS
+// A key past its organization's quota gets the basics: no `is_vpn`, no AS
 // `type`, and `cap_reached` true. The call raises `QuotaExceeded` with the
 // answer in the diagnostics, and `is_vpn` and `type` read null in it, which
 // `Lookup.raw` bears out.
