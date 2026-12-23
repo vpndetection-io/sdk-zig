@@ -376,7 +376,7 @@ pub const Transport = struct {
 
         var request = try self.openPost(url, diag);
         defer request.deinit();
-        request.sendBodyComplete(payload) catch |err| return fail(diag, err);
+        request.sendBodyComplete(payload) catch |err| return failSend(&request, diag, err);
         var response = try readHead(&request, diag);
         return readJson(&response, gpa, self.http.io, diag);
     }
@@ -411,9 +411,9 @@ pub const Transport = struct {
             // `sendBodyComplete` takes the bytes as mutable, so the body is copied.
             const payload = try gpa.dupe(u8, oauth.form);
             defer gpa.free(payload);
-            request.sendBodyComplete(payload) catch |err| return fail(diag, err);
+            request.sendBodyComplete(payload) catch |err| return failSend(&request, diag, err);
         } else {
-            request.sendBodiless() catch |err| return fail(diag, err);
+            request.sendBodiless() catch |err| return failSend(&request, diag, err);
         }
         var response = try readHead(&request, diag);
 
@@ -577,7 +577,7 @@ pub const Transport = struct {
             request.accept_encoding = @splat(false);
             request.accept_encoding[@intFromEnum(std.http.ContentEncoding.identity)] = true;
         }
-        request.sendBodiless() catch |err| return fail(diag, err);
+        request.sendBodiless() catch |err| return failSend(&request, diag, err);
         return request;
     }
 
@@ -598,6 +598,14 @@ pub const Transport = struct {
             try appendEncoded(gpa, &url, param.value);
         }
         return url.toOwnedSlice(gpa);
+    }
+
+    /// std takes a request whose write failed for one never sent, and `deinit`
+    /// hands its connection back to the pool, where every later call would find
+    /// it and fail the same way: it is marked to close instead.
+    fn failSend(request: *std.http.Client.Request, diag: *Diagnostics, err: anyerror) errors.Error {
+        if (request.connection) |connection| connection.closing = true;
+        return fail(diag, err);
     }
 
     /// The head of the answer to `request`. One std refuses, as it does an

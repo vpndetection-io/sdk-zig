@@ -1803,3 +1803,38 @@ const paths_of_every_call = [_][]const u8{
     "/1.1.1.1",              "/myip",                     "/api/v1/entitlement",       "/batch",
     "/api/v1/database/list", "/api/v1/database/metadata", "/api/v1/database/checksum", "/api/v1/database/downloads",
 };
+
+// std returns a connection whose write failed to its pool, where the next call
+// finds it: after an origin reset an idle one, every later call failed on it.
+test "a connection the origin reset while idle fails one call, not every later one" {
+    // Each way the SDK writes a request.
+    const Write = enum { get, batch, oauth_get, oauth_post };
+    for (std.enums.values(Write)) |write| {
+        const gpa = std.testing.allocator;
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        try harness.stub.route("/9.9.9.9", .{ .body = "{\"ip\":\"9.9.9.9\"}", .reset = true });
+        try harness.stub.routeLookup("1.1.1.1");
+
+        var client = try harness.client(.{ .cache = null, .retries = 0 });
+        defer client.deinit();
+        (try client.lookup("9.9.9.9")).deinit();
+        try harness.stub.resetIdle();
+
+        switch (write) {
+            .get => try std.testing.expectError(error.Network, client.lookup("1.1.1.1")),
+            .batch => {
+                var batch = try client.lookupBatch(&.{"1.1.1.1"}, .{});
+                defer batch.deinit();
+                try std.testing.expectEqual(error.Network, batch.get("1.1.1.1").?.failed.err);
+            },
+            .oauth_get => try std.testing.expectError(error.Network, client.oauth().metadata(.{})),
+            .oauth_post => try std.testing.expectError(error.Network, client.oauth().revoke("id", "token", .{})),
+        }
+        const after = client.lookup("1.1.1.1") catch |err| {
+            std.debug.print("after a failed {s}: {s}\n", .{ @tagName(write), @errorName(err) });
+            return err;
+        };
+        after.deinit();
+    }
+}

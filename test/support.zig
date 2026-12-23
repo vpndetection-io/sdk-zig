@@ -41,6 +41,9 @@ pub const Route = struct {
     /// Leaves out `Connection: close` and keeps the connection open after the
     /// answer until teardown, as an origin that keeps connections alive does.
     keep_alive: bool = false,
+    /// Keeps the connection alive after the answer until `resetIdle`, then
+    /// resets it, as a server or a load balancer dropping an idle one does.
+    reset: bool = false,
 
     pub const Header = struct { name: []const u8, value: []const u8 };
 
@@ -95,6 +98,8 @@ pub const Stub = struct {
     /// Slow answers the client stopped reading, seen as a write that failed.
     hangups: usize = 0,
     closing: Io.Event = .unset,
+    drop_idle: Io.Event = .unset,
+    dropped: Io.Event = .unset,
 
     /// Binds an ephemeral port on the loopback and starts serving.
     pub fn start(gpa: Allocator, io: Io) !*Stub {
@@ -118,6 +123,7 @@ pub const Stub = struct {
 
     pub fn deinit(self: *Stub) void {
         self.closing.set(self.io);
+        self.drop_idle.set(self.io);
         // Cancelling is what makes the blocked accept return: it is a
         // cancelation point, so the loop ends there rather than on the next
         // connection that happens to arrive.
@@ -169,6 +175,14 @@ pub const Stub = struct {
 
     pub fn printed(self: *Stub, comptime format: []const u8, args: anytype) ![]const u8 {
         return std.fmt.allocPrint(self.arena.allocator(), format, args);
+    }
+
+    /// Resets the connection a `reset` route left idle, and returns once the
+    /// client's end has had it.
+    pub fn resetIdle(self: *Stub) !void {
+        self.drop_idle.set(self.io);
+        try self.dropped.wait(self.io);
+        try self.io.sleep(.fromMilliseconds(50), .awake);
     }
 
     pub fn callCount(self: *Stub) usize {
@@ -252,7 +266,11 @@ fn acceptLoop(self: *Stub) void {
 }
 
 fn serve(self: *Stub, stream: Io.net.Stream) void {
-    defer stream.close(self.io);
+    var reset = false;
+    defer {
+        stream.close(self.io);
+        if (reset) self.dropped.set(self.io);
+    }
 
     var read_buffer: [8192]u8 = undefined;
     var reader = stream.reader(self.io, &read_buffer);
@@ -303,6 +321,14 @@ fn serve(self: *Stub, stream: Io.net.Stream) void {
         answer.trickle = pace.trickle;
     }
     writeResponse(self, stream, answer) catch {};
+    if (answer.reset) {
+        self.drop_idle.wait(self.io) catch return;
+        // Closing with no linger time sends a reset rather than an end.
+        const abort: std.posix.linger = .{ .onoff = 1, .linger = 0 };
+        const level = std.posix.SOL.SOCKET;
+        std.posix.setsockopt(stream.socket.handle, level, std.posix.SO.LINGER, std.mem.asBytes(&abort)) catch return;
+        reset = true;
+    }
 }
 
 fn release(self: *Stub) void {
@@ -485,7 +511,7 @@ fn writeResponse(self: *Stub, stream: Io.net.Stream, answer: Route) !void {
     const length = answer.promised_length orelse answer.body.len;
     try out.print("HTTP/1.1 {d} X\r\nContent-Type: application/json\r\n", .{answer.status});
     try out.print("Content-Length: {d}\r\n", .{length});
-    if (!answer.keep_alive) try out.writeAll("Connection: close\r\n");
+    if (!answer.keep_alive and !answer.reset) try out.writeAll("Connection: close\r\n");
     for (answer.headers) |header| {
         try out.print("{s}: {s}\r\n", .{ header.name, header.value });
     }
@@ -502,6 +528,9 @@ fn writeResponse(self: *Stub, stream: Io.net.Stream, answer: Route) !void {
     } else {
         try out.writeAll(answer.body);
         try out.flush();
+    }
+    if (answer.reset) {
+        return;
     }
     if (answer.keep_alive) {
         _ = self.pause(.fromSeconds(10));
