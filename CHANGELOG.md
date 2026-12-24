@@ -2,6 +2,18 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.2.0 - 2026-12-24
+
+### Features
+
+- Download history: each row's sample flag, status, key, address and User-Agent ([`6cc3afa`](https://github.com/vpndetection-io/sdk-zig/commit/6cc3afad41cb9b0637050de0b379a25609aa8fe6))
+
+### Fixes
+
+- Refuse a malformed IPv6 address rather than rewrite it ([`c362824`](https://github.com/vpndetection-io/sdk-zig/commit/c362824332be5f4fd3ef72a7cba3a90ffaa12584))
+- Refuse a batch on a client concurrency of 0 in release builds too ([`6fcb676`](https://github.com/vpndetection-io/sdk-zig/commit/6fcb676d0795367fb1ae38b8c4aac1013d6008c2))
+- Spec 2026.12.23: reworded throughout ([`55e9a65`](https://github.com/vpndetection-io/sdk-zig/commit/55e9a65c8405c8727553bfb669d8a43815295b8b))
+
 ## 5.1.4 - 2026-12-23
 
 ### Fixes
