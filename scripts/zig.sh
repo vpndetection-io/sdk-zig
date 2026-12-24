@@ -10,10 +10,10 @@
 #
 # The image is built from the release tarball published by ziglang.org and
 # checked against the digest that release announced; both the version and the
-# digest are pinned here because Zig is pre-1.0 and its standard library still
-# changes shape between minor releases. Overriding ZIG_VERSION means overriding
-# ZIG_SHA256 as well, and the library is only claimed to build on the version
-# below.
+# digest are pinned in scripts/Dockerfile, which CI reads too, because Zig is
+# pre-1.0 and its standard library still changes shape between minor releases.
+# Overriding ZIG_VERSION means overriding ZIG_SHA256 as well, and the library is
+# only claimed to build on the version pinned there.
 #
 # Fetched packages persist in a named docker VOLUME. The local cache stays
 # inside the container and goes with it: Zig never evicts it, so a kept one
@@ -24,8 +24,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-ZIG_VERSION="${ZIG_VERSION:-0.16.0}"
-ZIG_SHA256="${ZIG_SHA256:-70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00}"
+ZIG_VERSION="${ZIG_VERSION:-$(awk -F= '/^ARG ZIG_VERSION=/ { print $2 }' scripts/Dockerfile)}"
+ZIG_SHA256="${ZIG_SHA256:-$(awk -F= '/^ARG ZIG_SHA256=/ { print $2 }' scripts/Dockerfile)}"
 ZIG_IMAGE="${ZIG_IMAGE:-vpndetection-sdk-zig:${ZIG_VERSION}}"
 ZIG_CACHE_VOLUME="${ZIG_CACHE_VOLUME:-vpndetection-zig-cache}"
 # A package nested inside the repo, relative to it. The whole repo is still
