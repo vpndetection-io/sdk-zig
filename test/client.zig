@@ -905,6 +905,41 @@ fn payload(harness: *Harness) ![]const u8 {
 
 const storage_path = "/storage/cdn_ip_v1.csv.gz";
 
+// The link is presigned, so whoever reads it can fetch the file until it expires:
+// no failure's text may hold it.
+test "a transfer that fails leaves the download link out of the diagnostics" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    // Nothing listens on port 1, so the transfer fails after the link is read.
+    const link = "http://127.0.0.1:1/vpn_ip_v1.mmdb?X-Amz-Signature=5f1b9c2d7a";
+    try harness.stub.route("/api/v1/database/download", .{
+        .status = 302,
+        .headers = &.{.{ .name = "Location", .value = link }},
+    });
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    var scratch: support.Scratch = .start();
+    defer scratch.deinit();
+
+    var diag: vpndetection.Diagnostics = .{};
+    defer diag.deinit();
+    for (0..2) |call| {
+        if (call == 0) {
+            const to_file = client.database().download("vpn_ip_v1", .mmdb, scratch.path("x.mmdb"), .{ .diagnostics = &diag });
+            try std.testing.expectError(error.Network, to_file);
+        } else {
+            const to_memory = client.database().downloadBytes("vpn_ip_v1", .mmdb, .{ .diagnostics = &diag });
+            try std.testing.expectError(error.Network, to_memory);
+        }
+        try std.testing.expect(diag.message().len > 0);
+        for ([_][]const u8{ diag.message(), diag.errorCode() orelse "", diag.errorDescription() orelse "" }) |text| {
+            try std.testing.expectEqual(null, std.mem.indexOf(u8, text, "5f1b9c2d7a"));
+        }
+        try std.testing.expect(diag.result == null);
+    }
+}
+
 /// Points the download endpoint at the stub's own storage route, so the whole
 /// two-request dance happens against one origin that records both.
 ///
