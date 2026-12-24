@@ -579,21 +579,23 @@ pub const TokenResponse = struct {
     /// What was actually granted, which may be narrower than what was asked
     /// for. Empty, not null, when nothing was.
     scope: ?[]const u8 = null,
-    /// The wire's `mslm:apikey_id`: the ID of the API key the person picked,
-    /// while this sign-in may still read that key back. Null when no key was
-    /// picked, or when their role no longer allows reading keys back.
+    /// The wire's `mslm:apikey_id`: the ID of the API key the person picked.
+    /// Only a client we registered gets it, while this sign-in may still read
+    /// that key back. Null when no key was picked, or when their role no longer
+    /// allows reading keys back.
     apikey_id: ?[]const u8 = null,
-    /// The wire's `mslm:apikey`: the API key itself, from the device code grant
-    /// only and never from a refresh. Null without `apikey_id`, and also beside
-    /// one whose secret cannot be read back, which is the case for a key created
-    /// before keys could be shown again in the console.
+    /// The wire's `mslm:apikey`: the API key itself, for a client we registered,
+    /// from a device code or an authorization code and never from a refresh. Null
+    /// without `apikey_id`, and also beside one whose secret cannot be read back:
+    /// a key made before secrets were kept, until somebody rotates it.
     apikey: ?[]const u8 = null,
 };
 
 /// A registered client, from `register`: public and with no secret, it proves
 /// each sign-in with PKCE.
 pub const ClientRegistration = struct {
-    /// The client ID for `authorizationUrl` and `exchangeAuthorizationCode`.
+    /// The client ID for `authorizationUrl` and `exchangeAuthorizationCode`. Up
+    /// to 2,048 characters, so store it whole.
     client_id: []const u8,
     /// When it was issued, in Unix seconds.
     client_id_issued_at: i64,

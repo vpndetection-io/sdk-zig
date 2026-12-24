@@ -19,8 +19,8 @@ pub const EntitlementApikey = struct {
     id: []const u8,
     /// Null for a key with no end date, which is the normal case.
     expires: ?[]const u8,
-    /// The source addresses this key may be used from. EMPTY means
-    /// unrestricted, never "deny all".
+    /// The source addresses this key may be used from, your organization's own
+    /// list already applied. EMPTY means unrestricted, never "deny all".
     allowed_cidrs: []const []const u8,
 };
 
@@ -51,10 +51,10 @@ pub const EntitlementUsage = struct {
     requests: i64,
     /// What the plan includes. Zero on a plan that includes none.
     quota: i64,
-    /// Where answers stop: past it a key is refused with a 429, and on the free
-    /// plan it is the quota. Null means NEVER, which is the normal state of a
-    /// paid plan with no overage cap and is not the same as zero. Above the
-    /// quota and below this, requests are served and billed as overage.
+    /// Where lookups stop: past it each one is refused with a 429, uncounted. It
+    /// is the quota, or with overage on, the quota and as much more as the
+    /// overage cap pays for. Null means nothing stops them, overage being on
+    /// without a cap, and is not the same as zero.
     hard_limit: ?i64,
     /// When the current quota's window began.
     window_start: []const u8,

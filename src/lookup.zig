@@ -18,7 +18,7 @@ const Allocator = std.mem.Allocator;
 /// ```
 ///
 /// A detail object that is present but empty (every field null) means the flag
-/// above it is false. A populated one always carries every one of its keys,
+/// above it is false. A populated one carries every member your plan answers,
 /// empty values included.
 ///
 /// An answer whose `cap_reached` is true is never returned by a lookup: the
@@ -146,7 +146,7 @@ pub const BotDetail = struct {
     /// How a verified address verified: `list`, `rdns` or `owner`; empty when
     /// it is not verified.
     verified_by: ?[]const u8 = null,
-    /// `high`, `medium` or `low`.
+    /// `high`, or `medium` where we are less sure.
     confidence: ?[]const u8 = null,
     first_seen: ?[]const u8 = null,
     last_seen: ?[]const u8 = null,
@@ -162,13 +162,12 @@ pub const UserAgentVerdict = struct {
     /// `browser`, `inapp`, `automation`, `bot`, `ai-bot`, `http-client` or
     /// `unknown`: what kind of client the user agent says it is.
     kind: []const u8,
-    /// `verified` (the agent's operator vouches for this address as it),
-    /// `spoofed` (the operator of a bot that publishes its addresses, or whose
-    /// registered space it uses, does not vouch for this one, or this address
-    /// posed as the bot before), `unverifiable` (a bot no published list or
-    /// registered space can confirm) or `not_bot` (a browser, an app or a
-    /// script). A string rather than an enum, so a verdict added later does not
-    /// fail the whole answer.
+    /// `verified` (a bot whose operator vouches for this address), `spoofed` (it
+    /// uses the name of a bot whose operator vouches for other addresses, and not
+    /// for this one), `unverifiable` (a bot with nothing published to check it
+    /// against) or `not_bot` (it does not say it is a bot, and a script may not,
+    /// so read `kind` too). A string rather than an enum, so a verdict added later
+    /// does not fail the whole answer.
     verdict: []const u8,
 };
 
@@ -282,7 +281,8 @@ pub const WebDetail = struct {
     last_seen: []const u8,
 };
 
-/// The open DNS resolver that answered at the address.
+/// The DNS server that answered at the address. `answer_correct` marks one that
+/// resolves names for anybody.
 pub const DnsResolverDetail = struct {
     port: ?i64 = null,
     recursion_available: ?bool = null,
@@ -383,7 +383,8 @@ pub const Asn = struct {
     prefix: []const u8,
     /// The country its registry assigned it to.
     country: ?[]const u8 = null,
-    /// The announcement's RPKI status: `valid`, `invalid` or `not_found`.
+    /// The announcement's RPKI status: `valid`, `invalid:origin` (another network
+    /// is authorized), `invalid:length` (only a larger block is) or `not_found`.
     rpki_status: ?[]const u8 = null,
 
     /// AS 0 and every other member present and empty, as the API answers a
@@ -418,7 +419,7 @@ pub const AbuseContact = struct {
     phone: ?[]const u8 = null,
     address: ?[]const u8 = null,
     country: ?[]const u8 = null,
-    /// The registry block the contact was derived from.
+    /// The block of addresses the contact answers for, as its first and its last.
     network: ?[]const u8 = null,
     /// Whether ARIN reports the contact answered its yearly validation.
     validated: ?bool = null,

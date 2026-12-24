@@ -69,10 +69,9 @@ pub const DatabaseApi = struct {
 
     /// The digests of one published file, for verifying a download.
     ///
-    /// The whole set is returned rather than one algorithm, because which
-    /// digests a dataset publishes is the API's choice. They nest under
-    /// `checksums` in the response, and reading a top-level `sha256` is how the
-    /// Node SDK shipped this broken in 1.0.x.
+    /// The whole set is returned, so the caller picks which to check. They nest
+    /// under `checksums` in the response, and reading a top-level `sha256` is how
+    /// the Node SDK shipped this broken in 1.0.x.
     pub fn checksums(
         self: DatabaseApi,
         id: []const u8,
@@ -321,7 +320,7 @@ pub const Database = struct {
     /// Null for a family you hold no license for, which `list` now returns.
     license_type: ?[]const u8 = null,
     starts: ?[]const u8 = null,
-    /// Null when the license does not expire.
+    /// Null when no end is set, and when there is no license.
     expires: ?[]const u8 = null,
     /// When a rolling license next renews. Null when the license has no defined
     /// term, when `expires` sets a hard stop instead, and when there is no
@@ -331,10 +330,11 @@ pub const Database = struct {
     /// `renews_at`. Null whenever that is, and when the agreement records no
     /// notice period.
     notice_due_at: ?[]const u8 = null,
-    /// False when the license has lapsed; downloads are refused.
+    /// Whether you can download it now: false before the license starts, once it
+    /// has ended, and when there is none.
     in_term: bool,
-    /// `licensed` is a live grant, `expired` one whose term has ended, and
-    /// `unlicensed` a dataset published but never bought.
+    /// `licensed` can be downloaded, `expired` is a license that has ended or
+    /// starts on a later day, which `starts` says, and `unlicensed` is none.
     standing: []const u8,
     versions: []const DatabaseVersion,
     /// An Open database: free under CC BY-SA 4.0, so credit VPNDetection and
@@ -415,7 +415,8 @@ pub const DatabaseMetadata = struct {
     sample_size: std.json.ArrayHashMap(i64) = .{},
 };
 
-/// Which digests are present varies by dataset.
+/// The digests of one file, in lowercase hexadecimal. Every answer carries all
+/// four, and one is enough to check a copy.
 pub const DbChecksums = struct {
     md5: ?[]const u8 = null,
     sha1: ?[]const u8 = null,
