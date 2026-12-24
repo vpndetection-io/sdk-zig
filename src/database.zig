@@ -362,15 +362,33 @@ pub const DatabaseFormatSize = struct {
     bytes: ?i64,
 };
 
+/// One attempt to fetch a file, refused ones included.
+///
+/// Every answer carries every member; a default only lets you build one by hand.
 pub const Download = struct {
     dataset_id: []const u8,
     format: []const u8,
     /// `ok`, `unauthorized`, `denied`, `expired`, `unknown` or `unavailable`.
     outcome: []const u8,
+    /// The size of the file in bytes, or null when there was none to give. It
+    /// does not say the file arrived.
     bytes: ?i64 = null,
     created: []const u8,
-    /// Whether the dataset is an Open one, free under CC BY-SA 4.0.
+    /// True when an Open database was downloaded, free under CC BY-SA 4.0. False
+    /// for a sample of one, and for one delivered to your storage.
     open: bool = false,
+    /// Whether it was the free sample and not the database itself.
+    sample: bool = false,
+    /// The status the request got. Null for a file delivered to your storage.
+    http_status: ?i64 = null,
+    /// The ID of the key that asked. Null for a download from the console, and
+    /// for a file delivered to your storage.
+    apikey_id: ?[]const u8 = null,
+    /// The address the request came from. Null when there was no request, as for
+    /// a delivery.
+    client_ip: ?[]const u8 = null,
+    /// The `User-Agent` the request sent, null when it sent none.
+    user_agent: ?[]const u8 = null,
 };
 
 pub const DatabaseMetadataColumn = struct {

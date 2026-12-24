@@ -153,6 +153,41 @@ test "a client concurrency of zero is refused before any request" {
     try std.testing.expectEqual(1, harness.stub.callCount());
 }
 
+test "a download history row carries every member the API sends" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/api/v1/database/downloads", .ok(
+        \\{"downloads":[
+        \\{"dataset_id":"vpn_ip_v1","format":"mmdb","outcome":"ok","sample":true,"open":false,"bytes":760,
+        \\"http_status":302,"apikey_id":"0ab424cc","client_ip":"203.0.113.7","user_agent":"curl/8.14.1",
+        \\"created":"2026-10-20T10:00:00Z"},
+        \\{"dataset_id":"tor_ip_v1","format":"csvgz","outcome":"ok","sample":false,"open":true,"bytes":null,
+        \\"http_status":null,"apikey_id":null,"client_ip":null,"user_agent":null,"created":"2026-10-20T09:00:00Z"}]}
+    ));
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+
+    const history = try client.database().downloads(null, .{});
+    defer history.deinit();
+    const asked = history.value[0];
+    try std.testing.expect(asked.sample);
+    try std.testing.expectEqual(@as(?i64, 302), asked.http_status);
+    try std.testing.expectEqualStrings("0ab424cc", asked.apikey_id.?);
+    try std.testing.expectEqualStrings("203.0.113.7", asked.client_ip.?);
+    try std.testing.expectEqualStrings("curl/8.14.1", asked.user_agent.?);
+    const delivered = history.value[1];
+    try std.testing.expect(!delivered.sample);
+    try std.testing.expectEqual(@as(?i64, null), delivered.http_status);
+    try std.testing.expectEqual(@as(?[]const u8, null), delivered.apikey_id);
+    try std.testing.expectEqual(@as(?[]const u8, null), delivered.client_ip);
+    try std.testing.expectEqual(@as(?[]const u8, null), delivered.user_agent);
+
+    // Each new member has a default, so a row written out by hand still builds.
+    const built: vpndetection.Download = .{ .dataset_id = "vpn_ip_v1", .format = "mmdb", .outcome = "ok", .created = "" };
+    try std.testing.expect(!built.sample and built.http_status == null and built.user_agent == null);
+}
+
 test "retries are configurable per call" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
@@ -1387,6 +1422,16 @@ const wrong_answers = [_]Case{
     .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"created\":\"2026-10-20T10:00:00Z\"", .to = "\"created\":\"x\"" },
     .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"created\":\"2026-10-20T10:00:00Z\"", .to = "\"created\":\"2026-10-20T10:00:00+0500\"" },
     .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"bytes\":760,", .to = "" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"sample\":false,", .to = "" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"sample\":false", .to = "\"sample\":null" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"http_status\":200,", .to = "" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"http_status\":200", .to = "\"http_status\":\"200\"" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"apikey_id\":null,", .to = "" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"apikey_id\":null", .to = "\"apikey_id\":[107]" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"client_ip\":null,", .to = "" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"client_ip\":null", .to = "\"client_ip\":7" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"user_agent\":null,", .to = "" },
+    .{ .path = "/api/v1/database/downloads", .body = downloads_ok, .from = "\"user_agent\":null", .to = "\"user_agent\":[99]" },
 };
 
 fn callFor(client: *vpndetection.Client, path: []const u8, diag: *vpndetection.Diagnostics) ?anyerror {
