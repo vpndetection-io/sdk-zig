@@ -124,6 +124,35 @@ test "a per call concurrency below one is refused before any request" {
     }
 }
 
+// `init` asserts a concurrency of at least 1 only in a build with runtime safety,
+// so a release build's client can hold 0. A safe build sets it on the client.
+test "a client concurrency of zero is refused before any request" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    try harness.stub.routeLookup("9.9.9.9");
+
+    var client = try harness.client(.{ .cache = null, .concurrency = if (std.debug.runtime_safety) 1 else 0 });
+    defer client.deinit();
+    client.concurrency = 0;
+    var batch = try client.lookupBatch(&.{ "1.1.1.1", "10.0.0.1", "9.9.9.9" }, .{});
+    defer batch.deinit();
+
+    try std.testing.expectEqual(0, harness.stub.callCount());
+    try std.testing.expectEqual(3, batch.count());
+    for (batch.values()) |entry| {
+        try std.testing.expectEqual(vpndetection.CallError.BadRequest, entry.failed.err);
+        try std.testing.expectEqualStrings("concurrency must be at least 1", entry.failed.diagnostics.message());
+    }
+
+    // A batch's own concurrency takes the client's place, so it still runs.
+    var own = try client.lookupBatch(&.{"1.1.1.1"}, .{ .concurrency = 1 });
+    defer own.deinit();
+    try std.testing.expectEqualStrings("1.1.1.1", own.get("1.1.1.1").?.ok.value.ip);
+    try std.testing.expectEqual(1, harness.stub.callCount());
+}
+
 test "retries are configurable per call" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);

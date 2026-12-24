@@ -25,6 +25,9 @@ jobs:
           version: ${{ steps.toolchain.outputs.zig }}
       - run: zig fmt --check build.zig src test example integration/build.zig integration/src
       - run: zig build test
+      # A release build compiles assertions out, so what the client refuses
+      # there is tested there too.
+      - run: zig build test -Doptimize=ReleaseFast
       - run: zig build example
       # Nothing generates the response model, so this is what catches a spec
       # that moved.

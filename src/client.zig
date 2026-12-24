@@ -46,6 +46,8 @@ pub const Options = struct {
     /// Null disables caching, so every lookup of a non-bogon address is served.
     cache: ?CacheOptions = .{},
     /// Concurrent batch requests - chunks of up to 1000 addresses - during a batch.
+    /// At least 1, which `init` asserts; in a build without runtime safety each
+    /// batch is refused with `error.BadRequest` instead.
     concurrency: usize = 8,
     /// Further attempts a transient failure gets.
     retries: u32 = 2,
@@ -146,8 +148,12 @@ pub const Client = struct {
     /// runs tasks in parallel, since the workers allocate their own answers.
     /// The general purpose allocators in `std.heap` are.
     pub fn init(gpa: Allocator, io: Io, options: Options) InitError!Client {
-        std.debug.assert(options.concurrency > 0);
-        std.debug.assert(http.validTimeout(options.timeout));
+        // Only with runtime safety: without it a failed assert is illegal
+        // behavior rather than a panic, and each call checks the value it runs on.
+        if (std.debug.runtime_safety) {
+            std.debug.assert(options.concurrency > 0);
+            std.debug.assert(http.validTimeout(options.timeout));
+        }
 
         const base_url = std.mem.trimEnd(u8, options.base_url, "/");
         const uri = std.Uri.parse(base_url) catch return error.InvalidBaseUrl;
@@ -451,11 +457,13 @@ pub const Client = struct {
         // address, a bogon and a cached answer included: 4.3.2 still answered
         // those two with an impossible timeout (measured 2026-09-26).
         var refusal: ?Batch.Failure = null;
-        if (options.concurrency) |n| if (n == 0) {
+        // The one this batch runs on, the client's included: `init` refuses a
+        // zero only in a build with runtime safety.
+        if ((options.concurrency orelse self.concurrency) == 0) {
             var failure: Batch.Failure = .{ .err = error.BadRequest };
             failure.diagnostics.setMessage("concurrency must be at least 1");
             refusal = failure;
-        };
+        }
         const timeout = options.timeout orelse self.timeout;
         if (refusal == null and !http.validTimeout(timeout)) {
             var failure: Batch.Failure = .{ .err = error.BadRequest };
