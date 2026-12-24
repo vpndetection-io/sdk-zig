@@ -217,9 +217,14 @@ fn parseV6(text: []const u8) ?u128 {
         const groups = parseGroups(text, &head) orelse return null;
         return if (groups == 8) assemble(head[0..8], &.{}) else null;
     };
+    // An IPv4 literal ends an address, so none comes before the `::`.
+    if (std.mem.indexOfScalar(u8, text[0..run], '.') != null) {
+        return null;
+    }
     const head_len = parseGroups(text[0..run], &head) orelse return null;
     const tail_len = parseGroups(text[run + 2 ..], &tail) orelse return null;
-    if (head_len + tail_len > 8) {
+    // `::` stands for at least one group.
+    if (head_len + tail_len > 7) {
         return null;
     }
     return assemble(head[0..head_len], tail[0..tail_len]);
@@ -319,6 +324,11 @@ test "carried writes the address a call sends, and passes anything else through"
         .{ "2606:4700:4700::", "2606:4700:4700::" },
         // Not mapped: IPv6 either way, and written as RFC 5952 does.
         .{ "2606:4700::8.8.8.8", "2606:4700::808:808" },
+        // A `::` standing for one group is read; one standing for none, or an
+        // IPv4 literal before it, makes no address and is not rewritten.
+        .{ "2606:2:3:4:5:6:7::", "2606:2:3:4:5:6:7:0" },
+        .{ "2606:4700:1:2::3:4:5:6", "2606:4700:1:2::3:4:5:6" },
+        .{ "2606:1.2.3.4::1", "2606:1.2.3.4::1" },
         // A bogon is answered locally, as passed.
         .{ "FE80:0:0:0:0:0:0:1", "FE80:0:0:0:0:0:0:1" },
         .{ "2001:DB8:0:0:1:0:0:1", "2001:DB8:0:0:1:0:0:1" },
@@ -345,4 +355,6 @@ test "an address that will not parse is not a bogon" {
     try std.testing.expect(!isBogon("10.0.0"));
     try std.testing.expect(!isBogon("10.0.0.256"));
     try std.testing.expect(!isBogon("fe80:::1"));
+    try std.testing.expect(!isBogon("fe80::1:2:3:4:5:6:7"));
+    try std.testing.expect(!isBogon("::1.2.3.4::"));
 }

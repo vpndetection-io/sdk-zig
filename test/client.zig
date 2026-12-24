@@ -528,6 +528,30 @@ test "a zone does not change what is sent for an address that is no bogon" {
     }
 }
 
+// A `::` standing for no group, or an IPv4 literal before it, makes no address.
+// Read as one, its canonical text was another address, and that one was looked up.
+test "a malformed IPv6 address is sent as written rather than as another address" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    var client = try harness.client(.{});
+    defer client.deinit();
+
+    const sent = [_][2][]const u8{
+        .{ "2606:4700:1:2::3:4:5:6", "/2606%3A4700%3A1%3A2%3A%3A3%3A4%3A5%3A6" },
+        .{ "2606:2:3:4:5:6:7:8::", "/2606%3A2%3A3%3A4%3A5%3A6%3A7%3A8%3A%3A" },
+        .{ "2606:1.2.3.4::1", "/2606%3A1.2.3.4%3A%3A1" },
+    };
+    // The stub has no route for any of them, so each is its 404.
+    for (sent) |case| {
+        try std.testing.expectError(error.BadRequest, client.lookup(case[0]));
+    }
+    try std.testing.expectEqual(sent.len, harness.stub.callCount());
+    for (sent, harness.stub.seen()) |case, call| {
+        try std.testing.expectEqualStrings(case[1], call.target);
+    }
+}
+
 test "absent and false are different values" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
