@@ -32,8 +32,9 @@ pub const DownloadError = CallError ||
     std.Io.Dir.RenameError ||
     std.Io.Dir.DeleteFileError;
 
-/// The licensed dataset downloads. Access is granted by contract rather than
-/// self-serve, and needs a key carrying the `db.download` scope.
+/// The database downloads. Every organization can download Tor IP, Relay IP and
+/// Relay Provider from the start, and the others need a license. They need a key
+/// carrying the `db.download` scope.
 ///
 /// Reached through `Client.database`. The catalog calls return a
 /// `std.json.Parsed` whose arena owns the whole answer, so `deinit` is the
@@ -42,7 +43,8 @@ pub const DownloadError = CallError ||
 pub const DatabaseApi = struct {
     client: *client_mod.Client,
 
-    /// The database families your organization is licensed to download.
+    /// Every database family, whether your organization holds a license to it or
+    /// not: `standing` says which.
     ///
     /// A license covers a family, so the ID you pass to a download is one of
     /// `Database.versions`, not `Database.base`.

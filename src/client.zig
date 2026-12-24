@@ -829,8 +829,7 @@ pub const Client = struct {
         return .{ .failed = failure };
     }
 
-    /// The licensed dataset downloads, for keys carrying the `db.download`
-    /// scope.
+    /// The database downloads, for keys carrying the `db.download` scope.
     pub fn database(self: *Client) database_mod.DatabaseApi {
         return .{ .client = self };
     }

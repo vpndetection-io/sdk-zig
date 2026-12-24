@@ -89,10 +89,10 @@ pub const Pkce = struct {
 /// The OAuth authorization server behind the API: the device flow, the
 /// authorization code flow with PKCE, token refresh and revocation.
 ///
-/// Every call takes a client ID, which is issued on request from
-/// support@vpndetection.io, or for the authorization code flow is the https URL
-/// of a client metadata document the app serves. None of these requests carries
-/// the client's API key.
+/// Every call takes a client ID. The device flow takes only a client we
+/// registered, such as our CLI. Any other app uses the authorization code flow,
+/// its client ID the https URL of a client metadata document it serves, or the
+/// one `register` returns. None of these requests carries the client's API key.
 /// Every answer is a `std.json.Parsed` whose arena owns it, so `deinit` is the
 /// whole cleanup.
 ///
@@ -116,7 +116,8 @@ pub const OauthApi = struct {
     /// `verification_uri`, then hand the answer to `pollDeviceToken`.
     ///
     /// It consumes nothing, so it is retried like any read. A refusal, such as
-    /// `slow_down` when this address has started too many, is
+    /// `slow_down` when this address has started too many, or
+    /// `unauthorized_client` for a client we did not register, is
     /// `error.OauthRejected`.
     pub fn deviceAuthorization(
         self: OauthApi,
