@@ -636,10 +636,10 @@ pub const Transport = struct {
 /// points back at the `Request` beside it, so a copy leaves that pointer aimed
 /// at the original.
 ///
-/// This is the one request the library makes that carries **no Authorization
-/// header**. The link the download endpoint answers with is presigned: it
-/// authorizes itself through its query string, and object storage is a third
-/// party with no business seeing an API key.
+/// Like OAuth's requests, it carries **no Authorization header**. The link the
+/// download endpoint answers with is presigned: it authorizes itself through its
+/// query string, and object storage is a third party with no business seeing an
+/// API key.
 pub const Transfer = struct {
     request: std.http.Client.Request = undefined,
     response: std.http.Client.Response = undefined,
