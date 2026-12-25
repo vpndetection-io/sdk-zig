@@ -22,6 +22,7 @@ pub const Corpus = struct {
     bogonResponse: BogonResponse,
     lookup: []const LookupCase,
     errors: []const ErrorCase,
+    unreadable: Unreadable,
     batch: []const BatchCase,
     bogons: Bogons,
     oauth: Oauth,
@@ -91,6 +92,17 @@ pub const SpellingCase = struct {
     carries: []const u8,
     ips: []const []const u8,
     why: []const u8,
+};
+
+/// 200 bodies for a lookup: each control is an answer, each case is not.
+pub const Unreadable = struct {
+    why: []const u8,
+    status: u16,
+    expect: struct { kind: []const u8, retryable: bool },
+    controls: []const Text,
+    cases: []const Text,
+
+    pub const Text = struct { name: []const u8, text: []const u8 };
 };
 
 /// Text that is no address, and how a lookup refuses each.

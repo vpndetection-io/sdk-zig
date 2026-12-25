@@ -654,6 +654,24 @@ test "an answer without asn.type reads it null, and a type of the wrong JSON typ
     }
 }
 
+test "a null on any member of an answer is refused, at any depth" {
+    inline for (.{
+        "\"is_hosting\":null",
+        "\"hostname\":null",
+        "\"location\":null",
+        "\"cap_reached\":null",
+        "\"vpn\":{\"provider\":null}",
+        "\"pubproxy\":{\"protocols\":null}",
+        "\"bot\":{\"verified\":null}",
+        "\"company\":{\"name\":\"n\",\"domain\":\"d\",\"type\":null}",
+    }) |member| {
+        try std.testing.expectError(
+            error.Malformed,
+            parseServed(std.testing.allocator, "{\"ip\":\"1.1.1.1\"," ++ member ++ "}"),
+        );
+    }
+}
+
 test "the answer has no trial_expired and a vpn detail has no method" {
     try std.testing.expect(!@hasField(Answer, "trial_expired"));
     try std.testing.expect(!@hasField(VpnDetail, "method"));

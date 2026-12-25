@@ -324,6 +324,46 @@ test "a batch still sends text that is no address, and hands back its error" {
     }
 }
 
+test "a 200 that is no answer is a retried server error" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    const section = data.value.unreadable;
+
+    var wrong: ?anyerror = null;
+    for ([_][]const corpus.Unreadable.Text{ section.controls, section.cases }, 0..) |group, index| {
+        const refused = index == 1;
+        for (group) |case| {
+            const harness = try Harness.start(gpa);
+            defer harness.deinit();
+            try harness.stub.route("/8.8.8.8", .{ .status = section.status, .body = case.text });
+            var client = try harness.client(.{ .retries = 1 });
+            defer client.deinit();
+            var diag: vpndetection.Diagnostics = .{};
+            defer diag.deinit();
+
+            if (client.lookupWith("8.8.8.8", .{ .diagnostics = &diag })) |answer| {
+                answer.deinit();
+                if (refused) {
+                    std.debug.print("unreadable/{s}: answered, want {s}\n", .{ case.name, section.expect.kind });
+                    wrong = error.TestExpectedError;
+                }
+            } else |err| {
+                if (!refused or !std.mem.eql(u8, section.expect.kind, vpndetection.kindName(err)) or
+                    vpndetection.isRetryable(err) != section.expect.retryable or
+                    diag.status != section.status or harness.stub.callCount() != 2)
+                {
+                    std.debug.print("unreadable/{s}: {t}, {d} requests, status {?d}\n", .{
+                        case.name, err, harness.stub.callCount(), diag.status,
+                    });
+                    wrong = error.TestExpectedEqual;
+                }
+            }
+        }
+    }
+    if (wrong) |err| return err;
+}
+
 test "a bogon is answered locally in the widest shape" {
     const gpa = std.testing.allocator;
     const data = try corpus.load(gpa);

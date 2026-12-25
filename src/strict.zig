@@ -26,7 +26,9 @@ const Value = std.json.Value;
 /// a `T` is the error `std.json` gives for it.
 pub fn parseLeaky(comptime T: type, arena: Allocator, body: []const u8, options: std.json.ParseOptions) !T {
     const value = try std.json.parseFromSliceLeaky(Value, arena, body, .{});
-    if (!conforms(T, value)) return error.WrongType;
+    // The spec marks no member of a lookup's answer nullable, at any depth, so
+    // there a member may be left out and is never null.
+    if (!conforms(T, value, T != lookup.Answer)) return error.WrongType;
     return std.json.parseFromValueLeaky(T, arena, value, options);
 }
 
@@ -43,13 +45,14 @@ const Form = enum {
 /// What the spec says of one member that its Zig type does not: its form,
 /// whether the wire must carry it though the struct gives it a default, so a
 /// caller can still build one by hand, and whether it must not be null though
-/// its type is optional, since the spec does not mark it nullable.
+/// its type is optional, since the spec does not mark it nullable. A lookup's
+/// answer refuses every null without being told.
 const Entry = struct { T: type, name: []const u8, required: bool = false, non_null: bool = false, form: ?Form = null };
 
 /// Every member the spec says more of than its type does, by the struct that
 /// holds it. A re-pin that adds a date or a required member with a default to
-/// one of these types adds it here, `non_null` too where its type is optional
-/// and the spec does not mark it nullable.
+/// one of these types adds it here, `non_null` too where its type is optional,
+/// the spec does not mark it nullable and it is no part of a lookup's answer.
 const rules = [_]Entry{
     .{ .T = lookup.VpnDetail, .name = "last_seen", .form = .date },
     .{ .T = lookup.ClassDetail, .name = "last_seen", .form = .date },
@@ -70,10 +73,8 @@ const rules = [_]Entry{
     .{ .T = lookup.DnsResolverDetail, .name = "last_seen", .form = .date },
     .{ .T = lookup.BitTorrentDetail, .name = "first_seen", .form = .date },
     .{ .T = lookup.BitTorrentDetail, .name = "last_seen", .form = .date },
-    .{ .T = lookup.Answer, .name = "is_vpn", .non_null = true },
-    .{ .T = lookup.Asn, .name = "type", .non_null = true },
-    .{ .T = lookup.Asn, .name = "country", .required = true, .non_null = true },
-    .{ .T = lookup.Asn, .name = "rpki_status", .required = true, .non_null = true },
+    .{ .T = lookup.Asn, .name = "country", .required = true },
+    .{ .T = lookup.Asn, .name = "rpki_status", .required = true },
     .{ .T = entitlement.EntitlementApikey, .name = "expires", .form = .date_time },
     .{ .T = entitlement.EntitlementUsage, .name = "window_start", .form = .date_time },
     .{ .T = entitlement.EntitlementUsage, .name = "window_end", .form = .date_time },
@@ -124,12 +125,13 @@ fn entryFor(comptime T: type, comptime name: []const u8) ?Entry {
     return null;
 }
 
-/// Whether `value` holds nothing `std.json` would read into a wrong `T`. Every
-/// other mismatch is left to `std.json`, which refuses it.
-fn conforms(comptime T: type, value: Value) bool {
+/// Whether `value` holds nothing `std.json` would read into a wrong `T`, nor,
+/// unless `nulls`, a null member. Every other mismatch is left to `std.json`,
+/// which refuses it.
+fn conforms(comptime T: type, value: Value, comptime nulls: bool) bool {
     switch (@typeInfo(T)) {
         .int, .float => return value != .string,
-        .optional => |optional| return value == .null or conforms(optional.child, value),
+        .optional => |optional| return value == .null or conforms(optional.child, value, nulls),
         .pointer => |pointer| {
             if (pointer.size != .slice) return true;
             // `std.json` reads an array of byte values into a string member
@@ -139,7 +141,7 @@ fn conforms(comptime T: type, value: Value) bool {
                 .array => |array| array,
                 else => return true,
             };
-            for (array.items) |item| if (!conforms(pointer.child, item)) return false;
+            for (array.items) |item| if (!conforms(pointer.child, item, nulls)) return false;
             return true;
         },
         .@"struct" => {
@@ -149,7 +151,7 @@ fn conforms(comptime T: type, value: Value) bool {
             };
             if (comptime isArrayHashMap(T)) {
                 const Member = MapValue(T);
-                for (object.values()) |member| if (!conforms(Member, member)) return false;
+                for (object.values()) |member| if (!conforms(Member, member, nulls)) return false;
                 return true;
             }
             if (comptime std.meta.hasFn(T, "jsonParseFromValue")) return true;
@@ -161,8 +163,8 @@ fn conforms(comptime T: type, value: Value) bool {
                 const non_null = comptime if (entry) |e| e.non_null else false;
                 const form: ?Form = comptime if (entry) |e| e.form else null;
                 if (object.get(name)) |member| {
-                    if (non_null and member == .null) return false;
-                    if (!conforms(@FieldType(T, name), member)) return false;
+                    if ((non_null or !nulls) and member == .null) return false;
+                    if (!conforms(@FieldType(T, name), member, nulls)) return false;
                     if (form) |given| if (!follows(given, member)) return false;
                 } else if (required) {
                     return false;
