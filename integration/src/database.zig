@@ -13,14 +13,12 @@ const staging = @import("staging.zig");
 
 const Tier = staging.tiers.Tier;
 
-/// The max organization licenses cdn_ip for license_type, and at ~10 KB it is
-/// the only dataset small enough to move in CI.
+/// The max organization licenses cdn_ip for license_type. It is moved by name.
 const dataset_id = "cdn_ip_v1";
 const format: vpndetection.Format = .csvgz;
 
-/// 8 MiB against a ~10 KB dataset. Three orders of magnitude of headroom, so
-/// tripping it means the suite is pointed somewhere unintended, which is exactly
-/// when a transfer must not go ahead.
+/// Past this the file is not moved: either the suite is pointed somewhere
+/// unintended, or the dataset has outgrown CI.
 const ceiling = 8 << 20;
 
 /// A real catalogue ID the max organization holds no license for.

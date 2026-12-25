@@ -201,9 +201,8 @@ pub const DatabaseApi = struct {
     /// Downloads one dataset file and hands back its bytes, allocated with the
     /// allocator you gave `Client.init` and owned by you.
     ///
-    /// **This holds the ENTIRE file in memory.** The catalog spans five orders
-    /// of magnitude, from `cdn_ip_v1` at ~10 KB to `resproxy_ip_90d_v1` at
-    /// 1.79 GB, so reach for this at the small end and use `download` for
+    /// **This holds the ENTIRE file in memory.** The catalog spans orders of
+    /// magnitude, so reach for this at the small end and use `download` for
     /// anything you have not measured. `metadata` publishes the size per format
     /// without transferring anything, which is how you find out which end you
     /// are at.
