@@ -486,10 +486,12 @@ pub const Transport = struct {
         diag.retry_after_s = retry_after.seconds;
 
         if (status >= 300 and status < 400) {
-            const location = response.head.location orelse {
+            // An empty one is no link either, and would only fail at the transfer.
+            const location = response.head.location orelse "";
+            if (location.len == 0) {
                 diag.setMessage("the redirect carried no Location header");
                 return error.ServerError;
-            };
+            }
             return try gpa.dupe(u8, location);
         }
         if (status >= 200 and status < 300) {

@@ -726,6 +726,34 @@ test "downloadUrl returns the redirect rather than following it" {
     try std.testing.expect(harness.stub.calledOnly("/api/v1/database/download"));
 }
 
+test "a redirect with no Location, or an empty one, is a retried server error" {
+    const gpa = std.testing.allocator;
+    const answers = [_][]const Route.Header{
+        &.{},
+        &.{.{ .name = "Location", .value = "" }},
+        &.{.{ .name = "Location", .value = "  " }},
+    };
+    for (answers) |headers| {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        try harness.stub.route("/api/v1/database/download", .{ .status = 302, .headers = headers });
+        var client = try harness.client(.{ .api_key = "key", .retries = 1 });
+        defer client.deinit();
+        var diag: vpndetection.Diagnostics = .{};
+        defer diag.deinit();
+
+        if (client.database().downloadUrl("vpn_ip_v1", .mmdb, .{ .diagnostics = &diag })) |url| {
+            std.debug.print("a redirect answered the link \"{s}\", want a server_error\n", .{url});
+            gpa.free(url);
+            return error.TestExpectedError;
+        } else |err| {
+            try std.testing.expectEqual(error.ServerError, err);
+        }
+        try std.testing.expectEqual(@as(?u16, 302), diag.status);
+        try std.testing.expectEqual(2, harness.stub.callCount());
+    }
+}
+
 // Which digests a dataset publishes is the API's choice, so the whole set comes
 // back. They nest under `checksums`, and reading a top-level `sha256` is how
 // the Node SDK shipped this broken in 1.0.x.
