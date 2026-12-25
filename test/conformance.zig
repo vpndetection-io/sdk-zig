@@ -267,6 +267,63 @@ test "a bogon is answered locally, with the ip it was passed as" {
     try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
+// The address is a path of its own on the API, so a few words are other calls.
+test "text that is no address is refused with nothing sent" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    const expect = data.value.notAddresses.expect;
+
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    // The caller's own address, which `myip` sent as a path would answer with.
+    try harness.stub.route("/myip", .ok("{\"ip\":\"45.83.91.1\",\"is_vpn\":false}"));
+    var client = try harness.client(.{});
+    defer client.deinit();
+
+    // Every text is measured before failing, so one run names each it got wrong.
+    var wrong: ?anyerror = null;
+    for (data.value.notAddresses.texts) |text| {
+        var diag: vpndetection.Diagnostics = .{};
+        defer diag.deinit();
+        const before = harness.stub.callCount();
+        if (client.lookupWith(text, .{ .diagnostics = &diag })) |answer| {
+            answer.deinit();
+            std.debug.print("notAddresses \"{s}\": answered, want {s}\n", .{ text, expect.kind });
+            wrong = error.TestExpectedError;
+        } else |err| {
+            const sent = harness.stub.callCount() - before;
+            // The whole message is the API's, so none of the text is in it.
+            if (!std.mem.eql(u8, expect.kind, vpndetection.kindName(err)) or
+                vpndetection.isRetryable(err) != expect.retryable or diag.status != null or
+                !std.mem.eql(u8, expect.message, diag.message()) or sent != expect.requests)
+            {
+                std.debug.print("notAddresses \"{s}\": {t}, \"{s}\", {d} requests\n", .{ text, err, diag.message(), sent });
+                wrong = error.TestExpectedEqual;
+            }
+        }
+    }
+    if (wrong) |err| return err;
+}
+
+// A batch reads its entries from a request body, where no text is another call.
+test "a batch still sends text that is no address, and hands back its error" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    var client = try harness.client(.{});
+    defer client.deinit();
+
+    var batch = try client.lookupBatch(&.{ "8.8.8", "AS15169" }, .{});
+    defer batch.deinit();
+    try std.testing.expectEqual(1, harness.stub.callCount());
+    try std.testing.expectEqualStrings("{\"ips\":[\"8.8.8\",\"AS15169\"]}", harness.stub.seen()[0].body);
+    for (batch.values()) |entry| {
+        try std.testing.expectEqual(error.BadRequest, entry.failed.err);
+        try std.testing.expectEqual(@as(?u16, 400), entry.failed.diagnostics.status);
+    }
+}
+
 test "a bogon is answered locally in the widest shape" {
     const gpa = std.testing.allocator;
     const data = try corpus.load(gpa);

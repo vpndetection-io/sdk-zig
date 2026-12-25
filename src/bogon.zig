@@ -9,8 +9,8 @@ const bogons = @import("bogons.zig");
 /// These can never be VPN or proxy infrastructure, so the client answers them
 /// itself and they never cost a request. A zone on an IPv6 address
 /// (`fe80::1%eth0`) is left out of the judgment. An address that will not parse
-/// is not a bogon: the API is the authority on what is a valid address, and
-/// answering `false` is what sends it there.
+/// is not a bogon: a lookup refuses it, and a batch sends it for the API to
+/// answer.
 pub fn isBogon(ip: []const u8) bool {
     if (std.mem.indexOfScalar(u8, ip, ':') != null) {
         const addr = parseV6(unzoned(ip)) orelse return false;
@@ -23,6 +23,22 @@ pub fn isBogon(ip: []const u8) bool {
         return isV6Bogon(addr);
     }
     return isV4Bogon(parseV4(ip) orelse return false);
+}
+
+/// Whether `ip` is an IPv4 or an IPv6 address: four decimal parts, none with a
+/// leading zero, or an IPv6 spelling, with or without a zone. Stricter than
+/// `isBogon` on the leading zeros alone, which the API refuses.
+pub fn isAddress(ip: []const u8) bool {
+    if (std.mem.indexOfScalar(u8, ip, ':') != null) {
+        return parseV6(unzoned(ip)) != null;
+    }
+    var parts = std.mem.splitScalar(u8, ip, '.');
+    while (parts.next()) |part| {
+        if (part.len > 1 and part[0] == '0') {
+            return false;
+        }
+    }
+    return parseV4(ip) != null;
 }
 
 /// The address without the zone an IPv6 one can carry, which names an interface

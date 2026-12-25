@@ -18,6 +18,7 @@ pub const Corpus = struct {
     isBogon: []const BogonCase,
     ipv4Mapped: []const MappedCase,
     ipv6Spellings: []const SpellingCase,
+    notAddresses: NotAddresses,
     bogonResponse: BogonResponse,
     lookup: []const LookupCase,
     errors: []const ErrorCase,
@@ -90,6 +91,13 @@ pub const SpellingCase = struct {
     carries: []const u8,
     ips: []const []const u8,
     why: []const u8,
+};
+
+/// Text that is no address, and how a lookup refuses each.
+pub const NotAddresses = struct {
+    why: []const u8,
+    expect: struct { kind: []const u8, retryable: bool, requests: usize, message: []const u8 },
+    texts: []const []const u8,
 };
 
 /// The bogon answer's lists. Every other key the corpus gives it is a member the

@@ -225,6 +225,9 @@ pub const Client = struct {
     /// and sent in its canonical text (RFC 5952), so its spellings are one entry
     /// and one request, and an IPv4-mapped one is the IPv4 address it carries.
     ///
+    /// Text that is no IP address fails with `error.BadRequest` and the message
+    /// `not a valid IP address`, with nothing sent.
+    ///
     /// An answer with `cap_reached` true fails with `error.QuotaExceeded`, from
     /// the cache as from the wire; use `lookupWith` to keep the answer.
     pub fn lookup(self: *Client, ip: []const u8) CallError!Lookup {
@@ -249,6 +252,12 @@ pub const Client = struct {
         const carried = bogon.carried(ip, &buffer);
         if (bogon.isBogon(carried)) {
             return lookup_mod.bogonLookup(self.gpa, carried);
+        }
+        // The address is a path of its own on the API, where `myip` answers for
+        // the caller. The text may be a visitor's, so the message leaves it out.
+        if (!bogon.isAddress(carried)) {
+            diag.setMessage("not a valid IP address");
+            return error.BadRequest;
         }
         const agent = options.user_agent orelse "";
         const cache = if (self.cache) |*cache| cache else return self.serve(carried, carried, options, timeout, diag, null);
@@ -321,12 +330,7 @@ pub const Client = struct {
         var path: std.ArrayList(u8) = .empty;
         defer path.deinit(self.gpa);
         try path.append(self.gpa, '/');
-        // Bare, "." and ".." name another path.
-        if (std.mem.eql(u8, carried, ".") or std.mem.eql(u8, carried, "..")) {
-            try path.appendSlice(self.gpa, if (carried.len == 1) "%2E" else "%2E%2E");
-        } else {
-            try http.appendEncoded(self.gpa, &path, carried);
-        }
+        try http.appendEncoded(self.gpa, &path, carried);
 
         var slot: [1]http.Transport.Param = undefined;
         const attempt: LookupAttempt = .{

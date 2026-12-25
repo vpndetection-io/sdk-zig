@@ -63,7 +63,7 @@ It prints `89.187.165.195: ask`, since that address is one of Windscribe's serve
 
 ## Send the address without its port
 
-`{f}` prints a connection's address as `89.187.165.195:51234`, and the API refuses that as `not a valid IP address`. This takes the port off:
+`{f}` prints a connection's address as `89.187.165.195:51234`. `lookup` refuses that as `not a valid IP address`, as it does any text that is no address, and sends nothing. This takes the port off:
 
 ```zig
 /// The peer's address as text. `buffer` needs 39 bytes for the longest one.

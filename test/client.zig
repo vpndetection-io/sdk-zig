@@ -579,8 +579,6 @@ test "a zone does not change what is sent for an address that is no bogon" {
     const sent = [_][2][]const u8{
         .{ "2606:4700:4700::1111%eth0", "/2606%3A4700%3A4700%3A%3A1111%25eth0" },
         .{ "::ffff:8.8.8.8%eth0", "/%3A%3Affff%3A8.8.8.8%25eth0" },
-        .{ "10.0.0.1%eth0", "/10.0.0.1%25eth0" },
-        .{ "fe80::1%", "/fe80%3A%3A1%25" },
     };
     // The stub has no route for any of them, so each is its 404.
     for (sent) |case| {
@@ -590,30 +588,26 @@ test "a zone does not change what is sent for an address that is no bogon" {
     for (sent, harness.stub.seen()) |case, call| {
         try std.testing.expectEqualStrings(case[1], call.target);
     }
+
+    // A zone on IPv4, or an empty one, leaves no address to send.
+    try std.testing.expectError(error.BadRequest, client.lookup("10.0.0.1%eth0"));
+    try std.testing.expectError(error.BadRequest, client.lookup("fe80::1%"));
+    try std.testing.expectEqual(sent.len, harness.stub.callCount());
 }
 
 // A `::` standing for no group, or an IPv4 literal before it, makes no address.
 // Read as one, its canonical text was another address, and that one was looked up.
-test "a malformed IPv6 address is sent as written rather than as another address" {
+test "a malformed IPv6 address is refused rather than read as another address" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
     var client = try harness.client(.{});
     defer client.deinit();
 
-    const sent = [_][2][]const u8{
-        .{ "2606:4700:1:2::3:4:5:6", "/2606%3A4700%3A1%3A2%3A%3A3%3A4%3A5%3A6" },
-        .{ "2606:2:3:4:5:6:7:8::", "/2606%3A2%3A3%3A4%3A5%3A6%3A7%3A8%3A%3A" },
-        .{ "2606:1.2.3.4::1", "/2606%3A1.2.3.4%3A%3A1" },
-    };
-    // The stub has no route for any of them, so each is its 404.
-    for (sent) |case| {
-        try std.testing.expectError(error.BadRequest, client.lookup(case[0]));
+    for ([_][]const u8{ "2606:4700:1:2::3:4:5:6", "2606:2:3:4:5:6:7:8::", "2606:1.2.3.4::1" }) |ip| {
+        try std.testing.expectError(error.BadRequest, client.lookup(ip));
     }
-    try std.testing.expectEqual(sent.len, harness.stub.callCount());
-    for (sent, harness.stub.seen()) |case, call| {
-        try std.testing.expectEqualStrings(case[1], call.target);
-    }
+    try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
 test "absent and false are different values" {
@@ -2001,9 +1995,8 @@ test "a batch holding bytes that are not UTF-8 fails no other address" {
     try std.testing.expectEqualStrings("the address is not UTF-8, so it is no IP address", refused.diagnostics.message());
 }
 
-// A path segment of "." or ".." names another path, which the API redirects:
-// sent encoded, it reaches the lookup whole and is refused once.
-test "an address that is a dot segment is sent encoded" {
+// A path segment of "." or ".." names another path, which the API redirects.
+test "a dot segment is refused, never sent" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
     defer harness.deinit();
@@ -2012,9 +2005,7 @@ test "an address that is a dot segment is sent encoded" {
     defer client.deinit();
     try std.testing.expectError(error.BadRequest, client.lookup("."));
     try std.testing.expectError(error.BadRequest, client.lookup(".."));
-    try std.testing.expectEqual(2, harness.stub.callCount());
-    try std.testing.expectEqualStrings("/%2E", harness.stub.seen()[0].target);
-    try std.testing.expectEqualStrings("/%2E%2E", harness.stub.seen()[1].target);
+    try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
 // The cache and a batch key an answer on the address and the agent, so text
