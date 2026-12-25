@@ -16,7 +16,8 @@
 #   1. No tag in the declared range exists. Before the first release there is
 #      nothing published to test, and unlike an interpreted language a Zig test
 #      naming a method that version does not have will not COMPILE, so this gate
-#      covers the whole suite rather than one test.
+#      covers the whole suite rather than one test. Only a host that answered can
+#      say so: one that cannot be reached fails the run.
 #   2. A tier's staging key is missing or EMPTY. The unauthenticated tests still
 #      run, and each tier without a key skips from inside the suite, so the skip
 #      and its reason land in the test output rather than only here.
@@ -87,7 +88,7 @@ function main() {
 # mean the same thing here.
 function publishedVersions() {
     local refs tag
-    refs="$(git ls-remote --tags --refs "$REPO_URL" 2>/dev/null || true)"
+    refs="$(publishedRefs)" || return 1
     # Not a pipeline: a `while` whose last iteration skips a tag exits non-zero,
     # which `set -e` would read as the lookup itself having failed.
     while read -r tag ; do
@@ -96,6 +97,27 @@ function publishedVersions() {
         fi
     done < <(printf '%s\n' "$refs" | sed -n 's#.*refs/tags/v\{0,1\}\([0-9]\+\.[0-9]\+\.[0-9]\+\)$#\1#p')
     return 0
+}
+
+# The repository's tags as `git ls-remote` lists them, and nothing for a
+# repository the host does not have. git fails alike for that and for a host it
+# cannot reach, so the host is asked over HTTP first: GitHub answers 401 for a
+# repository it will not show, and 404 is what it means elsewhere.
+function publishedRefs() {
+    local status
+    status="$(curl -sSL --retry 2 --connect-timeout 20 --max-time 60 -o /dev/null -w '%{http_code}' \
+        "${REPO_URL}/info/refs?service=git-upload-pack")" || {
+        echo "FAILED: ${REPO_URL} could not be reached, so what it publishes is unknown" >&2
+        return 1
+    }
+    case "$status" in
+        200) GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$REPO_URL" ;;
+        401 | 404) ;;
+        *)
+            echo "FAILED: ${REPO_URL} answered ${status}, so what it publishes is unknown" >&2
+            return 1
+            ;;
+    esac
 }
 
 function inRange() {
