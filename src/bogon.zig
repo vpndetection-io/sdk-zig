@@ -25,18 +25,11 @@ pub fn isBogon(ip: []const u8) bool {
     return isV4Bogon(parseV4(ip) orelse return false);
 }
 
-/// Whether `ip` is an IPv4 or an IPv6 address: four decimal parts, none with a
-/// leading zero, or an IPv6 spelling, with or without a zone. Stricter than
-/// `isBogon` on the leading zeros alone, which the API refuses.
+/// Whether `ip` is an IPv4 or an IPv6 address, an IPv6 one with or without a
+/// zone: what `isBogon` judges.
 pub fn isAddress(ip: []const u8) bool {
     if (std.mem.indexOfScalar(u8, ip, ':') != null) {
         return parseV6(unzoned(ip)) != null;
-    }
-    var parts = std.mem.splitScalar(u8, ip, '.');
-    while (parts.next()) |part| {
-        if (part.len > 1 and part[0] == '0') {
-            return false;
-        }
     }
     return parseV4(ip) != null;
 }
@@ -199,12 +192,14 @@ fn parseCidr(comptime T: type, comptime cidr: []const u8, comptime parse: anytyp
     return .{ .net = net & mask, .mask = mask };
 }
 
+/// Four decimal parts, none with a leading zero: the API refuses one, and read
+/// as decimal here it made `010.8.8.8` a private address.
 fn parseV4(text: []const u8) ?u32 {
     var out: u32 = 0;
     var seen: usize = 0;
     var it = std.mem.splitScalar(u8, text, '.');
     while (it.next()) |part| {
-        if (seen == 4 or part.len == 0 or part.len > 3) {
+        if (seen == 4 or part.len == 0 or part.len > 3 or (part.len > 1 and part[0] == '0')) {
             return null;
         }
         var octet: u32 = 0;
@@ -345,6 +340,8 @@ test "carried writes the address a call sends, and passes anything else through"
         .{ "2606:2:3:4:5:6:7::", "2606:2:3:4:5:6:7:0" },
         .{ "2606:4700:1:2::3:4:5:6", "2606:4700:1:2::3:4:5:6" },
         .{ "2606:1.2.3.4::1", "2606:1.2.3.4::1" },
+        .{ "::ffff:08.8.8.8", "::ffff:08.8.8.8" },
+        .{ "2606:4700::08.8.8.8", "2606:4700::08.8.8.8" },
         // A bogon is answered locally, as passed.
         .{ "FE80:0:0:0:0:0:0:1", "FE80:0:0:0:0:0:0:1" },
         .{ "2001:DB8:0:0:1:0:0:1", "2001:DB8:0:0:1:0:0:1" },
@@ -370,6 +367,9 @@ test "an address that will not parse is not a bogon" {
     try std.testing.expect(!isBogon(""));
     try std.testing.expect(!isBogon("10.0.0"));
     try std.testing.expect(!isBogon("10.0.0.256"));
+    try std.testing.expect(!isBogon("010.8.8.8"));
+    try std.testing.expect(!isBogon("127.0.0.01"));
+    try std.testing.expect(!isBogon("::ffff:010.0.0.1"));
     try std.testing.expect(!isBogon("fe80:::1"));
     try std.testing.expect(!isBogon("fe80::1:2:3:4:5:6:7"));
     try std.testing.expect(!isBogon("::1.2.3.4::"));

@@ -2036,6 +2036,28 @@ test "a dot segment is refused, never sent" {
     try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
+// The API refuses a part with a leading zero, and read as decimal the first and
+// last of these are private addresses, answered locally as clean ones.
+test "an IPv4 part with a leading zero makes no address" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("8.8.8.8");
+
+    var client = try harness.client(.{});
+    defer client.deinit();
+    for ([_][]const u8{ "010.8.8.8", "::ffff:08.8.8.8", "2606:4700::08.8.8.8", "::ffff:010.0.0.1" }) |ip| {
+        var diag: vpndetection.Diagnostics = .{};
+        if (client.lookupWith(ip, .{ .diagnostics = &diag })) |answer| {
+            answer.deinit();
+            std.debug.print("\"{s}\" was answered\n", .{ip});
+            return error.TestExpectedError;
+        } else |err| try std.testing.expectEqual(error.BadRequest, err);
+        try std.testing.expectEqualStrings("not a valid IP address", diag.message());
+    }
+    try std.testing.expectEqual(0, harness.stub.callCount());
+}
+
 // The cache and a batch key an answer on the address and the agent, so text
 // holding a space must not spell another pair's key.
 test "an address holding a space is not answered as another address and agent" {
