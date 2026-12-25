@@ -2,6 +2,15 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.3.0 - 2026-12-25
+
+### Fixes
+
+- Refuse text that is no IP address in lookup, with nothing sent ([`45f9ced`](https://github.com/vpndetection-io/sdk-zig/commit/45f9ced483f463b23968ba44b23e2e9061243d82))
+- Read an IPv4 part with a leading zero as no address, as the API does ([`f3b940d`](https://github.com/vpndetection-io/sdk-zig/commit/f3b940df7237931b2b74eaf9b692b06b1be80894))
+- Treat an empty download Location as a server error, retried ([`8cc8e23`](https://github.com/vpndetection-io/sdk-zig/commit/8cc8e23fafdd2d59972439284c519ba4de158106))
+- Refuse an answer that sends null where a member may only be left out ([`9442de7`](https://github.com/vpndetection-io/sdk-zig/commit/9442de75ae2af247ba68d1741606553782c877aa))
+
 ## 5.2.0 - 2026-12-24
 
 ### Features

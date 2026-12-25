@@ -8,7 +8,7 @@ VPN, proxy and Tor checks for a small static Zig program: you bring the allocato
 ## Getting Started
 
 ```bash
-zig fetch --save git+https://github.com/vpndetection-io/sdk-zig#v5.2.0
+zig fetch --save git+https://github.com/vpndetection-io/sdk-zig#v5.3.0
 ```
 
 Then give your program the module, below its `addExecutable` in `build.zig`:
