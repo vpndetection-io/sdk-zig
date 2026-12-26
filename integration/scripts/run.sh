@@ -104,14 +104,23 @@ function publishedVersions() {
 # cannot reach, so the host is asked over HTTP first: GitHub answers 401 for a
 # repository it will not show, and 404 is what it means elsewhere.
 function publishedRefs() {
-    local status
+    local status refs
     status="$(curl -sSL --retry 2 --connect-timeout 20 --max-time 60 -o /dev/null -w '%{http_code}' \
         "${REPO_URL}/info/refs?service=git-upload-pack")" || {
         echo "FAILED: ${REPO_URL} could not be reached, so what it publishes is unknown" >&2
         return 1
     }
     case "$status" in
-        200) GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$REPO_URL" ;;
+        200)
+            # git reads a page with no newline, a block page's say, as a
+            # repository with no refs, where a real one lists at least its HEAD.
+            refs="$(GIT_TERMINAL_PROMPT=0 git ls-remote "$REPO_URL")" || return 1
+            if [ -z "$refs" ] ; then
+                echo "FAILED: ${REPO_URL} listed no ref at all, so what it publishes is unknown" >&2
+                return 1
+            fi
+            printf '%s\n' "$refs"
+            ;;
         401 | 404) ;;
         *)
             echo "FAILED: ${REPO_URL} answered ${status}, so what it publishes is unknown" >&2
