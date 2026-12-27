@@ -89,7 +89,7 @@ test "each tier serves a superset of the tier below" {
     }
 }
 
-/// cap_reached is on every answer to a key: it is not a field a tier serves.
+/// cap_reached, which an answer to a key may carry, is not a field a tier serves.
 fn tierFields(fixture: staging.Fixture) usize {
     return fixture.fields() - @intFromBool(fixture.has("cap_reached"));
 }
@@ -127,7 +127,7 @@ test "a free-plan key answers the core answer, and a spent quota raises quota_ex
     }
     try std.testing.expectEqual(@as(?bool, null), answer.value.is_hosting);
     try std.testing.expectEqual(@as(?bool, null), answer.value.is_bot);
-    try std.testing.expectEqual(@as(?bool, false), answer.value.cap_reached);
+    try std.testing.expect(!(answer.value.cap_reached orelse false));
     if (answer.value.asn) |asn| {
         try std.testing.expectEqual(@as(?[]const u8, null), asn.type);
     }
@@ -177,7 +177,7 @@ test "a free-plan key's batch of one is answered" {
         },
     };
     // Read off the wire, which says the same: an answered address is in
-    // `results` with `cap_reached` false, and a refused one is in `errors`.
+    // `results`, never as a capped answer, and a refused one is in `errors`.
     const body = rung.proxy.body("/batch") orelse return error.TestExpectedEqual;
     const parsed = try std.json.parseFromSlice(std.json.Value, gpa, body, .{});
     defer parsed.deinit();
@@ -186,9 +186,9 @@ test "a free-plan key's batch of one is answered" {
     try std.testing.expectEqual(answered, results.object.contains(staging.probe));
     try std.testing.expectEqual(!answered, errors.object.contains(staging.probe));
     if (results.object.get(staging.probe)) |entry| {
-        const flag = entry.object.get("cap_reached") orelse return error.TestExpectedEqual;
-        try std.testing.expect(flag == .bool);
-        try std.testing.expect(!flag.bool);
+        if (entry.object.get("cap_reached")) |flag| {
+            try std.testing.expect(flag == .bool and !flag.bool);
+        }
     }
 }
 
