@@ -409,7 +409,7 @@ pub const Transport = struct {
     ) errors.OauthCallError![]u8 {
         const url = try self.buildUrl(gpa, oauth.path, &.{});
         defer gpa.free(url);
-        const uri = std.Uri.parse(url) catch |err| return fail(diag, err);
+        const uri = try parseUrl(url, diag);
         var request = self.http.request(oauth.method, uri, .{
             .redirect_behavior = .unhandled,
             .headers = .{
@@ -545,7 +545,7 @@ pub const Transport = struct {
     /// A POST with a JSON body, opened but not yet sent: the caller hands the
     /// body to `sendBodyComplete`, which writes head and body together.
     fn openPost(self: *Transport, url: []const u8, diag: *Diagnostics) CallError!std.http.Client.Request {
-        const uri = std.Uri.parse(url) catch |err| return fail(diag, err);
+        const uri = try parseUrl(url, diag);
         const authorization = try self.authorizationHeader(diag);
         var request = self.http.request(.POST, uri, .{
             .redirect_behavior = .unhandled,
@@ -571,7 +571,7 @@ pub const Transport = struct {
         encodings: Encodings,
         diag: *Diagnostics,
     ) CallError!std.http.Client.Request {
-        const uri = std.Uri.parse(url) catch |err| return fail(diag, err);
+        const uri = try parseUrl(url, diag);
         var request = self.http.request(.GET, uri, .{
             .redirect_behavior = .unhandled,
             .headers = .{
@@ -635,6 +635,18 @@ pub const Transport = struct {
             if (request.connection) |connection| connection.closing = true;
             return fail(diag, err);
         };
+    }
+
+    /// `url` parsed. A host name too long for a resolver is refused here, since
+    /// std asserts on one rather than failing, which ends the process.
+    fn parseUrl(url: []const u8, diag: *Diagnostics) errors.Error!std.Uri {
+        const uri = std.Uri.parse(url) catch |err| return fail(diag, err);
+        if (uri.host) |host| switch (host) {
+            .raw, .percent_encoded => |text| if (text.len > Io.net.HostName.max_len) {
+                return fail(diag, error.NameTooLong);
+            },
+        };
+        return uri;
     }
 
     /// A transport failure is worth another attempt whatever its cause, so every

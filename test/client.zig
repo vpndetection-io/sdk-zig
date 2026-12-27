@@ -2126,3 +2126,41 @@ test "a login in the base URL is not in the link for a browser, and breaks no ca
     (try client.lookup("1.1.1.1")).deinit();
     try std.testing.expectEqualStrings("", harness.stub.seen()[0].authorization);
 }
+
+// std asserts on a host name past 255 bytes rather than failing, which ended
+// the process.
+test "a host name too long to resolve fails as Network on every way out" {
+    const gpa = std.testing.allocator;
+    var threaded: std.Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    var client = try vpndetection.Client.init(gpa, threaded.io(), .{
+        .base_url = "http://" ++ @as([300]u8, @splat('a')),
+        .retries = 0,
+    });
+    defer client.deinit();
+
+    var diagnostics: vpndetection.Diagnostics = .{};
+    try std.testing.expectError(error.Network, client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnostics }));
+    try std.testing.expectEqualStrings("NameTooLong", diagnostics.message());
+    var batch = try client.lookupBatch(&.{"1.1.1.1"}, .{});
+    defer batch.deinit();
+    try std.testing.expectEqual(error.Network, batch.get("1.1.1.1").?.failed.err);
+    try std.testing.expectError(error.Network, client.oauth().revoke("id", "token", .{}));
+}
+
+test "a download link with a host name too long to resolve fails as Network" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const headers = try harness.stub.arena.allocator().dupe(Route.Header, &.{.{
+        .name = "Location",
+        .value = "http://" ++ @as([300]u8, @splat('a')) ++ "/file?sig=s3cret",
+    }});
+    try harness.stub.route("/api/v1/database/download", .{ .status = 302, .headers = headers });
+
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    var diagnostics: vpndetection.Diagnostics = .{};
+    try std.testing.expectError(error.Network, client.database().downloadBytes("cdn_ip_v1", .csvgz, .{ .diagnostics = &diagnostics }));
+    try std.testing.expectEqualStrings("NameTooLong", diagnostics.message());
+}
