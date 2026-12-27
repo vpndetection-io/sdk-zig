@@ -2127,16 +2127,27 @@ test "a login in the base URL is not in the link for a browser, and breaks no ca
     try std.testing.expectEqualStrings("", harness.stub.seen()[0].authorization);
 }
 
+/// Zig 0.17's parser refuses some hosts itself, as `InvalidHostName`, before
+/// the client's own check of them.
+fn expectRefusedHost(want: []const u8, got: []const u8) !void {
+    if (std.mem.eql(u8, got, "InvalidHostName")) return;
+    try std.testing.expectEqualStrings(want, got);
+}
+
 // std asserts on a host name past 255 bytes rather than failing, which ended
 // the process.
 test "a host name too long to resolve fails as Network on every way out" {
     const gpa = std.testing.allocator;
     var threaded: std.Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
-    var client = try vpndetection.Client.init(gpa, threaded.io(), .{
+    var client = vpndetection.Client.init(gpa, threaded.io(), .{
         .base_url = "http://" ++ @as([300]u8, @splat('a')),
         .retries = 0,
-    });
+    }) catch |err| {
+        // Zig 0.17's parser refuses such a host itself, so no client is built.
+        try std.testing.expectEqual(error.InvalidBaseUrl, err);
+        return;
+    };
     defer client.deinit();
 
     var diagnostics: vpndetection.Diagnostics = .{};
@@ -2167,11 +2178,14 @@ test "a host name the resolver cannot take fails as Network" {
         errdefer std.debug.print("{s}\n", .{case.host});
         const base_url = try std.mem.concat(gpa, u8, &.{ "http://", case.host });
         defer gpa.free(base_url);
-        var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .base_url = base_url, .retries = 0 });
+        var client = vpndetection.Client.init(gpa, threaded.io(), .{ .base_url = base_url, .retries = 0 }) catch |err| {
+            try std.testing.expectEqual(error.InvalidBaseUrl, err);
+            continue;
+        };
         defer client.deinit();
         var diagnostics: vpndetection.Diagnostics = .{};
         try std.testing.expectError(error.Network, client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnostics }));
-        try std.testing.expectEqualStrings(case.want, diagnostics.message());
+        try expectRefusedHost(case.want, diagnostics.message());
     }
 }
 
@@ -2189,5 +2203,5 @@ test "a download link with a host name too long to resolve fails as Network" {
     defer client.deinit();
     var diagnostics: vpndetection.Diagnostics = .{};
     try std.testing.expectError(error.Network, client.database().downloadBytes("cdn_ip_v1", .csvgz, .{ .diagnostics = &diagnostics }));
-    try std.testing.expectEqualStrings("NameTooLong", diagnostics.message());
+    try expectRefusedHost("NameTooLong", diagnostics.message());
 }
