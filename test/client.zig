@@ -2148,6 +2148,33 @@ test "a host name too long to resolve fails as Network on every way out" {
     try std.testing.expectError(error.Network, client.oauth().revoke("id", "token", .{}));
 }
 
+// Each of these is within 255 bytes and still ended the process in std's
+// resolver.
+test "a host name the resolver cannot take fails as Network" {
+    const gpa = std.testing.allocator;
+    var threaded: std.Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    const label = @as([63]u8, @splat('a')) ++ ".";
+    const cases = [_]struct { host: []const u8, want: []const u8 }{
+        .{ .host = label ++ label ++ label ++ @as([62]u8, @splat('a')), .want = "NameTooLong" },
+        .{ .host = label ++ label ++ label ++ label[0..63], .want = "NameTooLong" },
+        .{ .host = "api..example.invalid", .want = "InvalidHostName" },
+        .{ .host = ".example.invalid", .want = "InvalidHostName" },
+        .{ .host = @as([64]u8, @splat('a')) ++ ".invalid", .want = "InvalidHostName" },
+        .{ .host = "api%2E%2Eexample.invalid", .want = "InvalidHostName" },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("{s}\n", .{case.host});
+        const base_url = try std.mem.concat(gpa, u8, &.{ "http://", case.host });
+        defer gpa.free(base_url);
+        var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .base_url = base_url, .retries = 0 });
+        defer client.deinit();
+        var diagnostics: vpndetection.Diagnostics = .{};
+        try std.testing.expectError(error.Network, client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnostics }));
+        try std.testing.expectEqualStrings(case.want, diagnostics.message());
+    }
+}
+
 test "a download link with a host name too long to resolve fails as Network" {
     const gpa = std.testing.allocator;
     const harness = try Harness.start(gpa);
