@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.3.1 - 2026-12-27
+
+### Fixes
+
+- Keep the API key and a base URL's login out of a printed client and browser links ([`f17c925`](https://github.com/vpndetection-io/sdk-zig/commit/f17c9254257ec42d647e29b85c180b387a5295d0))
+- Fail a host name the resolver cannot take as `error.Network` instead of crashing ([`9f67243`](https://github.com/vpndetection-io/sdk-zig/commit/9f672436c94e09a59d16f93a00b0d967d759a326), [`23aa404`](https://github.com/vpndetection-io/sdk-zig/commit/23aa404e1224127fa13bab8784a6461d8312ee1c))
+
 ## 5.3.0 - 2026-12-25
 
 ### Fixes
