@@ -2079,3 +2079,50 @@ test "an address holding a space is not answered as another address and agent" {
     try std.testing.expect(batch.get("1.1.1.1").? == .ok);
     try std.testing.expect(batch.get("1.1.1.1 x").? == .failed);
 }
+
+// `{any}` walks every member, pointers to structs included, and writes a slice
+// of bytes as their numbers. `{f}` does not compile for a client.
+test "a dumped client shows neither the API key nor a login in the base URL" {
+    const gpa = std.testing.allocator;
+    var threaded: std.Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    var client = try vpndetection.Client.init(gpa, threaded.io(), .{
+        .api_key = "mk_test_s3cretkey",
+        .base_url = "https://someone:s3cretpass@api.example.test",
+    });
+    defer client.deinit();
+
+    const printed = try std.fmt.allocPrint(gpa, "{any} {any} {any} {any} {any}", .{
+        client, &client, client.database(), client.oauth(), client.transport,
+    });
+    defer gpa.free(printed);
+    for ([_][]const u8{ "s3cretkey", "s3cretpass", "someone" }) |secret| {
+        try std.testing.expect(std.mem.indexOf(u8, printed, secret) == null);
+        const bytes = try std.fmt.allocPrint(gpa, "{any}", .{secret});
+        defer gpa.free(bytes);
+        try std.testing.expect(std.mem.indexOf(u8, printed, std.mem.trim(u8, bytes, "{ }")) == null);
+    }
+}
+
+test "a login in the base URL is not in the link for a browser, and breaks no call" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    var buffer: [64]u8 = undefined;
+    const host = harness.stub.baseUrl(&buffer)["http://".len..];
+    const base_url = try std.mem.concat(gpa, u8, &.{ "http://someone:s3cret%40pass@", host });
+    defer gpa.free(base_url);
+    var client = try vpndetection.Client.init(gpa, harness.io(), .{ .base_url = base_url, .retries = 0 });
+    defer client.deinit();
+
+    const link = try client.oauth().authorizationUrl("id", "https://example.test/cb", "challenge", .{});
+    defer gpa.free(link);
+    const want = try std.mem.concat(gpa, u8, &.{ "http://", host, "/oauth/authorize?" });
+    defer gpa.free(want);
+    try std.testing.expect(std.mem.startsWith(u8, link, want));
+    try std.testing.expect(std.mem.indexOf(u8, link, "s3cret") == null);
+
+    (try client.lookup("1.1.1.1")).deinit();
+    try std.testing.expectEqualStrings("", harness.stub.seen()[0].authorization);
+}

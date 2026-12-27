@@ -267,6 +267,9 @@ pub const OauthApi = struct {
     /// `redirect_uri` with a `code` for `exchangeAuthorizationCode` and the
     /// `state` given here, or with an `error`.
     ///
+    /// A `user:password@` in the base URL is left out of the link, which is for
+    /// a browser.
+    ///
     /// Every value is percent-encoded, leaving only `A-Z a-z 0-9 - . _ ~`
     /// literal. An empty required value, or one that is not UTF-8, is
     /// `error.BadRequest`.
@@ -310,7 +313,9 @@ pub const OauthApi = struct {
         const gpa = self.client.gpa;
         var url: std.ArrayList(u8) = .empty;
         errdefer url.deinit(gpa);
-        try url.appendSlice(gpa, self.client.transport.base_url);
+        for (http.withoutLogin(self.client.transport.base_url.slice())) |part| {
+            try url.appendSlice(gpa, part);
+        }
         try url.appendSlice(gpa, "/oauth/authorize");
         for (params[0..count], 0..) |param, i| {
             try url.append(gpa, if (i == 0) '?' else '&');

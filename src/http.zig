@@ -321,15 +321,30 @@ pub fn sendOauth(
     }
 }
 
+/// Text `{any}` writes as an address rather than as its bytes, so a dumped
+/// client shows neither the API key nor a login in the base URL.
+pub const Secret = struct {
+    ptr: [*]const u8,
+    len: usize,
+
+    pub fn of(text: []const u8) Secret {
+        return .{ .ptr = text.ptr, .len = text.len };
+    }
+
+    pub fn slice(self: Secret) []const u8 {
+        return self.ptr[0..self.len];
+    }
+};
+
 /// Every request the library makes: the GET operations, the batch POST and the
 /// OAuth requests.
 pub const Transport = struct {
     http: std.http.Client,
     /// Without a trailing slash.
-    base_url: []const u8,
+    base_url: Secret,
     /// `Authorization: Bearer <key>`, built once and owned, so a caller is free
     /// to drop the key it passed in.
-    authorization: ?[]const u8,
+    authorization: ?Secret,
 
     /// A response body may not exceed this. The largest thing the API answers
     /// with is a metadata document; anything at this size is a server fault
@@ -517,7 +532,7 @@ pub const Transport = struct {
     /// here, before anything is sent, because `Client.init`'s error set has no
     /// member for it.
     fn authorizationHeader(self: *const Transport, diag: *Diagnostics) CallError!std.http.Client.Request.Headers.Value {
-        const value = self.authorization orelse return .omit;
+        const value = (self.authorization orelse return .omit).slice();
         for (value) |c| {
             if (c < 0x20 or c == 0x7f) {
                 diag.setMessage("the API key holds a control character");
@@ -591,7 +606,7 @@ pub const Transport = struct {
     ) Allocator.Error![]u8 {
         var url: std.ArrayList(u8) = .empty;
         errdefer url.deinit(gpa);
-        try url.appendSlice(gpa, self.base_url);
+        try url.appendSlice(gpa, self.base_url.slice());
         try url.appendSlice(gpa, path);
         for (query, 0..) |param, i| {
             try url.append(gpa, if (i == 0) '?' else '&');
@@ -910,6 +925,17 @@ fn allDigits(text: []const u8) bool {
         }
     }
     return true;
+}
+
+/// `url` in two parts that leave out the `user:password@` of its authority,
+/// which a link handed to a browser must not carry. No request carries it
+/// either: the `Authorization` header is the API key's or left off.
+pub fn withoutLogin(url: []const u8) [2][]const u8 {
+    const scheme_end = std.mem.indexOf(u8, url, "://") orelse return .{ url, "" };
+    const start = scheme_end + 3;
+    const end = std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len;
+    const at = std.mem.lastIndexOfScalar(u8, url[start..end], '@') orelse return .{ url, "" };
+    return .{ url[0..start], url[start + at + 1 ..] };
 }
 
 /// Percent-encodes everything outside the unreserved set. An IPv6 literal

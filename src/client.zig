@@ -189,8 +189,8 @@ pub const Client = struct {
             .io = io,
             .transport = .{
                 .http = .{ .allocator = gpa, .io = io },
-                .base_url = owned_base_url,
-                .authorization = authorization,
+                .base_url = .of(owned_base_url),
+                .authorization = if (authorization) |value| .of(value) else null,
             },
             .cache = cache,
             .concurrency = options.concurrency,
@@ -201,9 +201,9 @@ pub const Client = struct {
 
     pub fn deinit(self: *Client) void {
         self.transport.deinit();
-        self.gpa.free(self.transport.base_url);
+        self.gpa.free(self.transport.base_url.slice());
         if (self.transport.authorization) |value| {
-            self.gpa.free(value);
+            self.gpa.free(value.slice());
         }
         if (self.cache) |*cache| {
             cache.deinit();
