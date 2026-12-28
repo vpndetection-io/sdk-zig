@@ -2,6 +2,19 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.4.0 - 2026-12-28
+
+### Features
+
+- Read how a residential or mobile proxy matched: address or block ([`8398890`](https://github.com/vpndetection-io/sdk-zig/commit/83988902243e9730bd79ff88dd4ef3d69833855d))
+
+### Fixes
+
+- Keep over-long batch lines from failing the addresses sent with them ([`14ad533`](https://github.com/vpndetection-io/sdk-zig/commit/14ad533d6a11c024531d46054ffb012b16c31c82))
+- Fail a download link that is no whole http or https URL as a server error ([`59d110e`](https://github.com/vpndetection-io/sdk-zig/commit/59d110e6568cd48951dde385bb29423ce95cd14b))
+- Keep a batch entry's error from repeating text that is no address ([`be2072f`](https://github.com/vpndetection-io/sdk-zig/commit/be2072f755b34f1101e718ddc40869ccb94544ab))
+- Open a download link with an empty port, and refuse a host no resolver takes ([`3d1210d`](https://github.com/vpndetection-io/sdk-zig/commit/3d1210d40cc8ad0af5f08c854cc7bc61704ccf3f))
+
 ## 5.3.1 - 2026-12-27
 
 ### Fixes
