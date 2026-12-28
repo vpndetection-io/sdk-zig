@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.4.1 - 2026-12-28
+
+### Fixes
+
+- Fail on a bracketed or NUL-holding host name instead of ending the process ([`db5e64d`](https://github.com/vpndetection-io/sdk-zig/commit/db5e64dff5b062bb3d61a3e4ae0f758f2dccf58b))
+
 ## 5.4.0 - 2026-12-28
 
 ### Features
