@@ -2189,23 +2189,6 @@ test "a host name the resolver cannot take fails as Network" {
     }
 }
 
-test "a download link with a host name too long to resolve fails as Network" {
-    const gpa = std.testing.allocator;
-    const harness = try Harness.start(gpa);
-    defer harness.deinit();
-    const headers = try harness.stub.arena.allocator().dupe(Route.Header, &.{.{
-        .name = "Location",
-        .value = "http://" ++ @as([300]u8, @splat('a')) ++ "/file?sig=s3cret",
-    }});
-    try harness.stub.route("/api/v1/database/download", .{ .status = 302, .headers = headers });
-
-    var client = try harness.client(.{ .retries = 0 });
-    defer client.deinit();
-    var diagnostics: vpndetection.Diagnostics = .{};
-    try std.testing.expectError(error.Network, client.database().downloadBytes("cdn_ip_v1", .csvgz, .{ .diagnostics = &diagnostics }));
-    try expectRefusedHost("NameTooLong", diagnostics.message());
-}
-
 // `match` is held to its type like every other member of an answer.
 test "a proxy's match that is null or no string fails the lookup" {
     const gpa = std.testing.allocator;
@@ -2344,4 +2327,71 @@ test "an entry too long for any batch request fails alone" {
     try std.testing.expectEqual(@as(?u16, 413), failure.diagnostics.status);
     try std.testing.expectEqualStrings("request body too large", failure.diagnostics.message());
     try std.testing.expectEqual(3, harness.stub.callCount());
+}
+
+// A link nobody can fetch is an answer the call cannot read, whichever of the
+// three calls asked for it: retried, and never quoted, since its query is its
+// signature.
+test "a download link that is no whole http URL is a retried ServerError, holding none of it" {
+    const gpa = std.testing.allocator;
+    const long_host = "http://" ++ @as([300]u8, @splat('a')) ++ "/file?sig=s3cret";
+    var scratch = support.Scratch.start();
+    defer scratch.deinit();
+    var wrong: usize = 0;
+    for ([_][]const u8{
+        "/storage/file?sig=s3cret",        "storage/file?sig=s3cret",
+        "//127.0.0.1/file?sig=s3cret",     "http://127.0.0.1:99999/file?sig=s3cret",
+        "http://[::1/file?sig=s3cret",     "http:///file?sig=s3cret",
+        "ftp://127.0.0.1/file?sig=s3cret", long_host,
+    }) |link| {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        const headers = [_]Route.Header{.{ .name = "Location", .value = link }};
+        try harness.stub.route("/api/v1/database/download", .{ .status = 302, .headers = &headers });
+        var client = try harness.client(.{ .api_key = "key", .retries = 1 });
+        defer client.deinit();
+
+        var diagnostics: vpndetection.Diagnostics = .{};
+        defer diagnostics.deinit();
+        if (client.database().downloadUrl("cdn_ip_v1", .csvgz, .{ .diagnostics = &diagnostics })) |url| {
+            gpa.free(url);
+            std.debug.print("{s} was handed back\n", .{link});
+            wrong += 1;
+            continue;
+        } else |err| if (err != error.ServerError) {
+            std.debug.print("{s} failed as {t}\n", .{ link, err });
+            wrong += 1;
+            continue;
+        }
+        try std.testing.expectEqual(2, harness.stub.callCount());
+        try std.testing.expectEqual(@as(?u16, 302), diagnostics.status);
+        try std.testing.expect(std.mem.indexOf(u8, diagnostics.message(), "s3cret") == null);
+        try std.testing.expect(std.mem.indexOfAny(u8, diagnostics.message(), "/?@") == null);
+
+        try std.testing.expectError(error.ServerError, client.database().downloadBytes("cdn_ip_v1", .csvgz, .{}));
+        try std.testing.expectError(error.ServerError, client.database().download("cdn_ip_v1", .csvgz, scratch.path("x"), .{}));
+    }
+    try std.testing.expectEqual(0, wrong);
+
+    // A whole link is handed back as served, byte for byte, whatever its host is
+    // spelled like.
+    for ([_][]const u8{
+        "https://s3.example.test/file?X-Amz-Credential=a%2Fb&s=c%26d%2Be",
+        "HTTPS://s3.example.test/file?sig=1",
+        "http://[2606:4700::1]:9000/file?sig=1",
+        "https://my_bucket.s3.example.test:443/file?sig=1",
+        "https://s3.example.test:/file?sig=1",
+    }) |link| {
+        errdefer std.debug.print("{s}\n", .{link});
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        const headers = [_]Route.Header{.{ .name = "Location", .value = link }};
+        try harness.stub.route("/api/v1/database/download", .{ .status = 302, .headers = &headers });
+        var client = try harness.client(.{ .api_key = "key", .retries = 0 });
+        defer client.deinit();
+
+        const url = try client.database().downloadUrl("cdn_ip_v1", .csvgz, .{});
+        defer gpa.free(url);
+        try std.testing.expectEqualStrings(link, url);
+    }
 }

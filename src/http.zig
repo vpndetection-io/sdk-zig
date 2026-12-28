@@ -507,6 +507,11 @@ pub const Transport = struct {
                 diag.setMessage("the redirect carried no Location header");
                 return error.ServerError;
             }
+            // The message never holds the link: its query is its signature.
+            if (!fetchable(location)) {
+                diag.setMessage("the redirect's Location is not a whole http or https URL");
+                return error.ServerError;
+            }
             return try gpa.dupe(u8, location);
         }
         if (status >= 200 and status < 300) {
@@ -520,6 +525,25 @@ pub const Transport = struct {
             diag.setMessage(message);
         }
         return errors.classify(status, retry_after.present);
+    }
+
+    /// Whether `link` is a whole http or https URL, which `download` or a
+    /// caller's own downloader can fetch. A relative one names no host.
+    fn fetchable(link: []const u8) bool {
+        const colon = std.mem.indexOf(u8, link, "://") orelse return false;
+        const scheme = link[0..colon];
+        if (!std.ascii.eqlIgnoreCase(scheme, "http") and !std.ascii.eqlIgnoreCase(scheme, "https")) {
+            return false;
+        }
+        // The authority alone is parsed, less an empty port, which RFC 3986
+        // allows and std refuses. Nothing past it can fail to parse.
+        const end = std.mem.indexOfAnyPos(u8, link, colon + 3, "/?#") orelse link.len;
+        const authority = std.mem.trimEnd(u8, link[colon + 1 .. end], ":");
+        const uri = std.Uri.parseAfterScheme(scheme, authority) catch return false;
+        const host = uri.host orelse return false;
+        return switch (host) {
+            .raw, .percent_encoded => |text| text.len > 0 and text.len <= Io.net.HostName.max_len,
+        };
     }
 
     fn open(self: *Transport, url: []const u8, diag: *Diagnostics) CallError!std.http.Client.Request {

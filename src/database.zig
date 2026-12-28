@@ -112,7 +112,8 @@ pub const DatabaseApi = struct {
     /// The API answers 302 to object storage. The URL is returned rather than
     /// the bytes so the caller decides how to transfer a file that routinely
     /// runs to gigabytes; the link authorizes the START of a transfer, so one
-    /// already running is not interrupted when it lapses.
+    /// already running is not interrupted when it lapses. A redirect to anything
+    /// but a whole http or https URL fails with `error.ServerError`, retried.
     pub fn downloadUrl(
         self: DatabaseApi,
         id: []const u8,
