@@ -2173,6 +2173,9 @@ test "a host name the resolver cannot take fails as Network" {
         .{ .host = ".example.invalid", .want = "InvalidHostName" },
         .{ .host = @as([64]u8, @splat('a')) ++ ".invalid", .want = "InvalidHostName" },
         .{ .host = "api%2E%2Eexample.invalid", .want = "InvalidHostName" },
+        .{ .host = "[" ++ @as([300]u8, @splat('a')) ++ "]", .want = "NameTooLong" },
+        .{ .host = "[a..b]", .want = "InvalidHostName" },
+        .{ .host = "api%00.example.invalid", .want = "InvalidHostName" },
     };
     for (cases) |case| {
         errdefer std.debug.print("{s}\n", .{case.host});

@@ -672,15 +672,16 @@ pub const Transport = struct {
         return uri;
     }
 
-    /// Past 253 bytes, a trailing dot aside, or with a label that is empty or
-    /// over 63 bytes, std's resolver panics. An IPv6 literal has no labels.
+    /// std's resolver panics on a host past 253 bytes, a trailing dot aside, and
+    /// on one with a NUL or with a label that is empty or over 63 bytes, in
+    /// brackets too.
     fn checkHost(host: std.Uri.Component, diag: *Diagnostics) errors.Error!void {
         // Percent-encoded, a byte takes at most three.
         var buffer: [3 * Io.net.HostName.max_len]u8 = undefined;
         var name = host.toRaw(&buffer) catch return fail(diag, error.NameTooLong);
-        if (name.len == 0 or name[0] == '[') return;
-        if (name[name.len - 1] == '.') name = name[0 .. name.len - 1];
+        if (std.mem.endsWith(u8, name, ".")) name = name[0 .. name.len - 1];
         if (name.len > 253) return fail(diag, error.NameTooLong);
+        if (std.mem.indexOfScalar(u8, name, 0) != null) return fail(diag, error.InvalidHostName);
         var labels = std.mem.splitScalar(u8, name, '.');
         while (labels.next()) |label| {
             if (label.len == 0 or label.len > 63) return fail(diag, error.InvalidHostName);
