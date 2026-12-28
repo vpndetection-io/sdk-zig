@@ -877,7 +877,9 @@ test "a vocabulary value no published list holds comes back as served" {
         defer harness.deinit();
         const arena = harness.stub.arena.allocator();
 
-        const path = if (std.mem.eql(u8, case.call, "myEntitlement"))
+        const path = if (std.mem.eql(u8, case.call, "lookup"))
+            try harness.stub.printed("/{s}", .{case.target.?})
+        else if (std.mem.eql(u8, case.call, "myEntitlement"))
             "/api/v1/entitlement"
         else if (std.mem.eql(u8, case.call, "listDatabases"))
             "/api/v1/database/list"
@@ -891,7 +893,11 @@ test "a vocabulary value no published list holds comes back as served" {
         defer client.deinit();
         const database = client.database();
 
-        const written = if (std.mem.eql(u8, case.call, "myEntitlement")) blk: {
+        const written = if (std.mem.eql(u8, case.call, "lookup")) blk: {
+            const answer = try client.lookup(case.target.?);
+            defer answer.deinit();
+            break :blk try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(answer.value, .{})});
+        } else if (std.mem.eql(u8, case.call, "myEntitlement")) blk: {
             const answer = try client.myEntitlement();
             defer answer.deinit();
             break :blk try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(answer.value, .{})});

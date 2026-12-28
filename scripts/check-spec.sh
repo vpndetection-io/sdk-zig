@@ -56,11 +56,6 @@ for schema in ("Entitlement", "EntitlementApikey", "EntitlementPlan", "Entitleme
 for schema in ("OauthMetadata", "DeviceAuthorization", "ClientRegistration"):
     PAIRS[schema] = (schema, "src/oauth.zig")
 
-# Members the spec declares that no answer is read into, on purpose.
-# `VpnDetail.method` is deprecated and never returned.
-UNREAD = {("VpnDetail", "method")}
-
-
 def spec_members(lines, schema):
     members, required, nullable = set(), set(), set()
     inside, mode, current = False, None, None
@@ -92,7 +87,6 @@ def spec_members(lines, schema):
     return {
         (name, "nullable" if name in nullable else "required" if name in required else "optional")
         for name in members
-        if (schema, name) not in UNREAD
     }
 
 

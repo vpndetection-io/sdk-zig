@@ -286,6 +286,8 @@ const unanswered = result.value.is_hosting == null; // true when your plan leave
 
 A rule on a field your plan leaves out never fires, and nothing says so. [Plans and fields](https://docs.vpndetection.io/get-started/plans-and-fields?utm_source=readme&utm_medium=referral&utm_campaign=sdk-zig#a-missing-field-is-not-false) shows what each rule needs.
 
+Where your plan answers `resproxy` and `mobproxy`, each says how it matched, in `match`. `block` means it wasn't this address but a neighbor in the same IPv6 /64, one home or one phone, in the last 7 days, so ask that player for more before you refuse them.
+
 ## Other Libraries
 
 There are official VPNDetection client libraries available for many languages including PHP, Python, Go, Java, Ruby, and many popular frameworks such as Django, Rails, and Laravel. See our GitHub at https://github.com/vpndetection-io for more.

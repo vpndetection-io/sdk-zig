@@ -97,10 +97,11 @@ pub const Answer = struct {
     hostname: ?[]const u8 = null,
     /// Where to report abuse from the address, on a plan that answers it.
     abuse: ?AbuseContact = null,
-    /// On every answer to a key, false: a key past its organization's quota,
-    /// or a paid key past its overage cap, is refused with a 429 rather than
-    /// answered. A lookup raises `error.QuotaExceeded` for a true one, so a
-    /// returned answer's is false or null.
+    /// No longer sent: a key past its organization's quota, or a paid key past
+    /// its overage cap, is refused with a 429 rather than answered. The member
+    /// stays for code that reads it, and a lookup still raises
+    /// `error.QuotaExceeded` for a true one, so a returned answer's is false or
+    /// null.
     cap_reached: ?bool = null,
 };
 
@@ -165,14 +166,16 @@ pub const UserAgentVerdict = struct {
     /// `verified` (a bot whose operator vouches for this address), `spoofed` (it
     /// uses the name of a bot whose operator vouches for other addresses, and not
     /// for this one), `unverifiable` (a bot with nothing published to check it
-    /// against) or `not_bot` (it does not say it is a bot, and a script may not,
-    /// so read `kind` too). A string rather than an enum, so a verdict added later
-    /// does not fail the whole answer.
+    /// against, or an address that may still be its operator's) or `not_bot`
+    /// (it does not say it is a bot, and a script may not, so read `kind` too).
+    /// A string rather than an enum, so a verdict added later does not fail the
+    /// whole answer.
     verdict: []const u8,
 };
 
 /// The shared detail shape for the residential, datacenter and mobile proxy
-/// families, measured over a rolling 90 day window.
+/// families, measured over a rolling 90 day window, or over 7 days when `match`
+/// is `block`.
 pub const ProxyDetail = struct {
     provider: ?[]const u8 = null,
     provider_name: ?[]const u8 = null,
@@ -181,6 +184,12 @@ pub const ProxyDetail = struct {
     hits: ?i64 = null,
     hits_days_pct: ?i64 = null,
     providers_num: ?i64 = null,
+    /// How the address matched, on `resproxy` and `mobproxy` alone: `address`,
+    /// this address itself, or `block` (IPv6 only), another address in the same
+    /// home's or phone's /64 in the last 7 days, whose days the other members
+    /// then describe. `dcproxy` never carries it, so there it is null. Handed
+    /// back as served, so a value added later does not fail the answer.
+    match: ?[]const u8 = null,
 };
 
 /// The address in ISP Proxy IP: a proxy server in a datacenter, on address

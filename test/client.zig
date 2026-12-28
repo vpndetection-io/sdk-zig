@@ -2205,3 +2205,27 @@ test "a download link with a host name too long to resolve fails as Network" {
     try std.testing.expectError(error.Network, client.database().downloadBytes("cdn_ip_v1", .csvgz, .{ .diagnostics = &diagnostics }));
     try expectRefusedHost("NameTooLong", diagnostics.message());
 }
+
+// `match` is held to its type like every other member of an answer.
+test "a proxy's match that is null or no string fails the lookup" {
+    const gpa = std.testing.allocator;
+    var wrong: usize = 0;
+    for ([_][]const u8{ "resproxy", "mobproxy" }) |object| {
+        for ([_][]const u8{ "null", "7", "true", "[]", "{}" }) |bad| {
+            const harness = try Harness.start(gpa);
+            defer harness.deinit();
+            try harness.stub.route("/1.1.1.1", .ok(try harness.stub.printed(
+                "{{\"ip\":\"1.1.1.1\",\"is_vpn\":false,\"{s}\":{{\"match\":{s}}}}}",
+                .{ object, bad },
+            )));
+            var client = try harness.client(.{ .retries = 0 });
+            defer client.deinit();
+            if (client.lookup("1.1.1.1")) |answer| {
+                answer.deinit();
+                std.debug.print("{s}.match {s} was read\n", .{ object, bad });
+                wrong += 1;
+            } else |err| try std.testing.expectEqual(error.ServerError, err);
+        }
+    }
+    try std.testing.expectEqual(0, wrong);
+}

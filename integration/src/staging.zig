@@ -258,6 +258,8 @@ fn assertProxy(comptime name: []const u8, detail: ?vpndetection.ProxyDetail, fla
     try expectPresent(name, "hits", value.hits);
     try expectPresent(name, "hits_days_pct", value.hits_days_pct);
     try expectPresent(name, "providers_num", value.providers_num);
+    // `dcproxy` shares the shape and never carries it.
+    if (comptime !std.mem.eql(u8, name, "dcproxy")) try expectPresent(name, "match", value.match);
 }
 
 fn expectPresent(comptime object: []const u8, comptime key: []const u8, value: anytype) !void {
