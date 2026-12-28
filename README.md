@@ -157,7 +157,7 @@ for (batch.keys(), batch.values()) |ip, entry| switch (entry) {
 };
 ```
 
-`try` only guards the memory here, because an address that fails is an entry of its own, beside the ones that didn't. They come in the order you listed them, each once. On a free key the public ones all fail, as `BadRequest`. The answers belong to the batch, so don't free them one by one.
+`try` only guards the memory here, because an address that fails is an entry of its own, beside the ones that didn't, and a very long line of junk from a log never costs the others their answers. They come in the order you listed them, each once. On a free key the public ones all fail, as `BadRequest`. The answers belong to the batch, so don't free them one by one.
 
 ## Ask whether Googlebot is Googlebot
 
@@ -188,7 +188,7 @@ The two verdicts left are `unverifiable` and `not_bot`, and [the guide to crawle
 | `cache` | `.{ .max_entries = 10_000, .ttl = .fromSeconds(3600) }` | the same player twice costs one lookup; `null` turns it off |
 | `timeout` | `.fromSeconds(30)` | one try, from connecting to the last byte |
 | `retries` | `2` | more tries, when another could help |
-| `concurrency` | `8` | how many parts of a long list, of 1,000 addresses each, are out at once |
+| `concurrency` | `8` | how many parts of a long list, of up to 1,000 addresses and 3 MB each, are out at once |
 
 `timeout` and `retries` can also go on a single call. Tasks that ask about one address at the same moment share one request. A private address costs nothing: the package answers it, with `is_bogon` true and every field filled in, and `vpndetection.isBogon(ip)` is that test by itself.
 

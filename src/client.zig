@@ -23,6 +23,11 @@ pub const default_base_url = "https://api.vpndetection.io";
 /// The most addresses `POST /batch` takes in one call; a larger batch is sent
 /// in chunks of this size.
 const batch_max: usize = 1000;
+/// The longest body `POST /batch` reads: a longer one is refused whole, with a
+/// 413.
+const batch_max_bytes: usize = 3 * 1024 * 1024;
+/// A batch's body before any address is in it.
+const batch_envelope = "{\"ips\":[],\"user_agents\":{}}".len;
 
 pub const CacheOptions = struct {
     /// Maximum number of addresses held.
@@ -45,8 +50,8 @@ pub const Options = struct {
     base_url: []const u8 = default_base_url,
     /// Null disables caching, so every lookup of a non-bogon address is served.
     cache: ?CacheOptions = .{},
-    /// Concurrent batch requests - chunks of up to 1000 addresses - during a batch.
-    /// At least 1, which `init` asserts; in a build without runtime safety each
+    /// Concurrent batch requests - chunks of up to 1000 addresses and 3 MB -
+    /// during a batch. At least 1, which `init` asserts; in a build without runtime safety each
     /// batch is refused with `error.BadRequest` instead.
     concurrency: usize = 8,
     /// Further attempts a transient failure gets.
@@ -104,7 +109,7 @@ pub const BatchOptions = struct {
     /// every address with `error.BadRequest` before anything is sent or
     /// answered, bogons and cached answers included.
     timeout: ?Io.Duration = null,
-    /// Batch requests - chunks of up to 1000 addresses - in flight for THIS
+    /// Batch requests - chunks of up to 1000 addresses and 3 MB - in flight for THIS
     /// batch only, so one large batch does not need a second client to widen it.
     /// Zero refuses the whole batch: every address fails with
     /// `error.BadRequest` before any request is sent.
@@ -433,8 +438,10 @@ pub const Client = struct {
     /// owns the batch and must `deinit` it.
     ///
     /// Bogons are answered locally and cached answers are reused; everything
-    /// else goes to `POST /batch` in chunks of up to 1000 addresses, with at
-    /// most `concurrency` chunks in flight. Keyed by address rather than
+    /// else goes to `POST /batch` in chunks of up to 1000 addresses and 3 MB of
+    /// body, so an over-long line never fails the others, with at most
+    /// `concurrency` chunks in flight. An entry too long to fit a body on its own
+    /// is sent alone, and the API's 413 is its error. Keyed by address rather than
     /// positional, so duplicates in the input collapse to a single entry and the
     /// caller never has to line two lists up. Keys are in the order the
     /// addresses were first seen. An address that fails carries its error as its
@@ -629,21 +636,37 @@ pub const Client = struct {
         pending: []const usize,
         options: BatchOptions,
     ) Allocator.Error!void {
+        // std writes a string that is not UTF-8 as an array of numbers, which
+        // refuses the whole body, and a visitor writes any byte in a
+        // `User-Agent`: each such byte goes as U+FFFD. Done before the chunks
+        // are cut, so an agent is counted as it is written.
+        var repaired: std.heap.ArenaAllocator = .init(self.gpa);
+        defer repaired.deinit();
+        const written = try self.gpa.dupe([]const u8, agents);
+        defer self.gpa.free(written);
+        for (pending) |index| {
+            if (std.unicode.utf8ValidateSlice(written[index])) continue;
+            written[index] = try std.fmt.allocPrint(repaired.allocator(), "{f}", .{std.unicode.fmtUtf8(written[index])});
+        }
+        var ends: std.ArrayList(usize) = .empty;
+        defer ends.deinit(self.gpa);
+        try chunkEnds(self.gpa, &ends, keys, written, pending);
+
         var work: Work = .{
             .client = self,
             .keys = keys,
-            .agents = agents,
+            .agents = written,
             .pairs = pairs,
             .entries = batch.entries.values(),
             .flights = flights,
             .pending = pending,
+            .ends = ends.items,
             .next_chunk = .init(0),
             .retries = options.retries,
             .timeout = options.timeout,
         };
-        const chunk_count = (pending.len + batch_max - 1) / batch_max;
         const limit = options.concurrency orelse self.concurrency;
-        const workers = @min(limit, chunk_count);
+        const workers = @min(limit, ends.items.len);
         const helpers = try self.gpa.alloc(Io.Future(void), workers - 1);
         defer self.gpa.free(helpers);
 
@@ -747,18 +770,10 @@ pub const Client = struct {
         // included.
         var agents: std.json.ArrayHashMap([]const u8) = .{};
         defer agents.deinit(self.gpa);
-        // std writes a string that is not UTF-8 as an array of numbers, which
-        // refuses the whole body, and a visitor writes any byte in a
-        // `User-Agent`: each such byte goes as U+FFFD.
-        var repaired: std.heap.ArenaAllocator = .init(self.gpa);
-        defer repaired.deinit();
         for (indexes) |index| {
             try addresses.append(self.gpa, work.keys[index]);
-            var agent = work.agents[index];
+            const agent = work.agents[index];
             if (agent.len == 0) continue;
-            if (!std.unicode.utf8ValidateSlice(agent)) {
-                agent = try std.fmt.allocPrint(repaired.allocator(), "{f}", .{std.unicode.fmtUtf8(agent)});
-            }
             try agents.map.put(self.gpa, work.keys[index], agent);
         }
         // `user_agents` goes only with a chunk where some address carries one,
@@ -1045,7 +1060,7 @@ const Work = struct {
     client: *Client,
     /// What each entry is sent as: the address it carries.
     keys: []const []const u8,
-    /// Each entry's agent, empty for none.
+    /// Each entry's agent as it is sent, empty for none.
     agents: []const []const u8,
     /// What each entry's answer is cached and shared under.
     pairs: []const []const u8,
@@ -1054,6 +1069,8 @@ const Work = struct {
     flights: []?*Flight,
     /// The indexes of the entries still to be answered, chunked by position.
     pending: []const usize,
+    /// Where in `pending` each chunk ends, as `chunkEnds` cut it.
+    ends: []const usize,
     next_chunk: std.atomic.Value(usize),
     retries: ?u32,
     timeout: ?Io.Duration,
@@ -1065,13 +1082,53 @@ const Work = struct {
 fn runWorker(work: *Work) void {
     while (true) {
         const chunk = work.next_chunk.fetchAdd(1, .monotonic);
-        const from = chunk * batch_max;
-        if (from >= work.pending.len) {
+        if (chunk >= work.ends.len) {
             return;
         }
-        const to = @min(from + batch_max, work.pending.len);
-        work.client.lookupChunk(work, work.pending[from..to]);
+        const from = if (chunk == 0) 0 else work.ends[chunk - 1];
+        work.client.lookupChunk(work, work.pending[from..work.ends[chunk]]);
     }
+}
+
+/// Cuts `pending`, in order, into the requests it is sent in: each of at most
+/// `batch_max` addresses and a body of at most `batch_max_bytes`. An entry too
+/// long on its own goes alone.
+fn chunkEnds(
+    gpa: Allocator,
+    ends: *std.ArrayList(usize),
+    keys: []const []const u8,
+    agents: []const []const u8,
+    pending: []const usize,
+) Allocator.Error!void {
+    var start: usize = 0;
+    var size: usize = batch_envelope;
+    for (pending, 0..) |index, at| {
+        const entry = entrySize(keys[index], agents[index]);
+        if (at > start and (at - start == batch_max or size + entry > batch_max_bytes)) {
+            try ends.append(gpa, at);
+            start = at;
+            size = batch_envelope;
+        }
+        size += entry;
+    }
+    try ends.append(gpa, pending.len);
+}
+
+/// The most one address adds to a batch's body: itself in `ips` and, with an
+/// agent, itself again beside the agent in `user_agents`, with their separators.
+fn entrySize(address: []const u8, agent: []const u8) usize {
+    const listed = jsonSize(address) + 1;
+    if (agent.len == 0) return listed;
+    return listed + jsonSize(address) + 1 + jsonSize(agent) + 1;
+}
+
+/// The bytes `text` takes in a body, quotes and escapes counted, written by the
+/// same encoder as the body and kept nowhere.
+fn jsonSize(text: []const u8) usize {
+    var counter: Io.Writer.Discarding = .init(&.{});
+    // A writer that discards cannot fail.
+    std.json.Stringify.encodeJsonString(text, .{}, &counter.writer) catch unreachable;
+    return @intCast(counter.fullCount());
 }
 
 /// The `user_agent` query parameter, or none for no agent or an empty one,

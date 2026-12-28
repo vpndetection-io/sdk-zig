@@ -2229,3 +2229,119 @@ test "a proxy's match that is null or no string fails the lookup" {
     }
     try std.testing.expectEqual(0, wrong);
 }
+
+/// The longest body `POST /batch` reads.
+const api_batch_bytes = 3 * 1024 * 1024;
+
+// A body past the limit is refused whole, so a batch cut by count alone lost
+// every address sent beside a few very long lines.
+test "over-long lines in a batch never fail the addresses sent with them" {
+    const gpa = std.testing.allocator;
+    var wrong: usize = 0;
+    for ([_]bool{ true, false }) |cached| {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        harness.stub.batch_body_limit = api_batch_bytes;
+        const arena = harness.stub.arena.allocator();
+        var ips: std.ArrayList([]const u8) = .empty;
+        for (0..1000) |i| {
+            // Spread through the batch, as a log's junk is: two in every five.
+            if (i % 5 < 2) {
+                const line = try arena.alloc(u8, 9000);
+                @memset(line, 'x');
+                _ = try std.fmt.bufPrint(line, "{d:0>4}", .{i});
+                try ips.append(arena, line);
+                continue;
+            }
+            const ip = try harness.stub.printed("45.83.{d}.{d}", .{ i / 200, i % 200 + 1 });
+            try harness.stub.routeLookup(ip);
+            try ips.append(arena, ip);
+        }
+        var client = try harness.client(.{ .retries = 0, .cache = if (cached) .{} else null });
+        defer client.deinit();
+
+        var batch = try client.lookupBatch(ips.items, .{});
+        defer batch.deinit();
+
+        var failed: usize = 0;
+        for (ips.items) |ip| {
+            if (ip.len < 9000 and batch.get(ip).? != .ok) failed += 1;
+        }
+        var longest: usize = 0;
+        for (harness.stub.seen()) |call| longest = @max(longest, call.body.len);
+        if (failed != 0 or longest > api_batch_bytes or harness.stub.callCount() != 2) {
+            std.debug.print("cached {}: {d} of 600 addresses failed, {d} requests, the longest {d} bytes\n", .{
+                cached, failed, harness.stub.callCount(), longest,
+            });
+            wrong += 1;
+        }
+    }
+    try std.testing.expectEqual(0, wrong);
+}
+
+// An agent counts against the body as it is written: a control character is six
+// bytes of JSON, and a byte that is no UTF-8 goes as three.
+test "a batch counts its user agents as they are written" {
+    const gpa = std.testing.allocator;
+    var wrong: usize = 0;
+    for ([_]struct { byte: u8, len: usize }{ .{ .byte = 1, .len = 600 }, .{ .byte = 0xff, .len = 1100 } }) |case| {
+        const harness = try Harness.start(gpa);
+        defer harness.deinit();
+        harness.stub.batch_body_limit = api_batch_bytes;
+        const arena = harness.stub.arena.allocator();
+        const agent = try arena.alloc(u8, case.len);
+        @memset(agent, case.byte);
+        var ips: std.ArrayList([]const u8) = .empty;
+        var agents: std.StringHashMapUnmanaged([]const u8) = .empty;
+        for (0..1000) |i| {
+            const ip = try harness.stub.printed("45.83.{d}.{d}", .{ i / 200, i % 200 + 1 });
+            try harness.stub.routeLookup(ip);
+            try ips.append(arena, ip);
+            try agents.put(arena, ip, agent);
+        }
+        var client = try harness.client(.{ .retries = 0 });
+        defer client.deinit();
+
+        var batch = try client.lookupBatch(ips.items, .{ .user_agents = agents });
+        defer batch.deinit();
+
+        var failed: usize = 0;
+        for (batch.values()) |entry| {
+            if (entry != .ok) failed += 1;
+        }
+        var longest: usize = 0;
+        for (harness.stub.seen()) |call| longest = @max(longest, call.body.len);
+        if (failed != 0 or longest > api_batch_bytes or harness.stub.callCount() != 2) {
+            std.debug.print("agents of byte {d}: {d} failed, {d} requests, the longest {d} bytes\n", .{
+                case.byte, failed, harness.stub.callCount(), longest,
+            });
+            wrong += 1;
+        }
+    }
+    try std.testing.expectEqual(0, wrong);
+}
+
+// A line no request can hold goes alone, and the refusal is its own.
+test "an entry too long for any batch request fails alone" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    harness.stub.batch_body_limit = api_batch_bytes;
+    const long = try harness.stub.arena.allocator().alloc(u8, api_batch_bytes);
+    @memset(long, 'x');
+    try harness.stub.routeLookup("45.83.91.1");
+    try harness.stub.routeLookup("45.83.91.2");
+    var client = try harness.client(.{});
+    defer client.deinit();
+
+    var batch = try client.lookupBatch(&.{ "45.83.91.1", long, "45.83.91.2" }, .{});
+    defer batch.deinit();
+
+    try std.testing.expect(batch.get("45.83.91.1").? == .ok);
+    try std.testing.expect(batch.get("45.83.91.2").? == .ok);
+    const failure = batch.get(long).?.failed;
+    try std.testing.expectEqual(error.BadRequest, failure.err);
+    try std.testing.expectEqual(@as(?u16, 413), failure.diagnostics.status);
+    try std.testing.expectEqualStrings("request body too large", failure.diagnostics.message());
+    try std.testing.expectEqual(3, harness.stub.callCount());
+}

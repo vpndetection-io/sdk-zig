@@ -95,6 +95,9 @@ pub const Stub = struct {
     in_flight: usize = 0,
     peak_in_flight: usize = 0,
     delay: Io.Duration = .zero,
+    /// The longest body `/batch` reads, past which it answers 413 as the API
+    /// does.
+    batch_body_limit: ?usize = null,
     /// Slow answers the client stopped reading, seen as a write that failed.
     hangups: usize = 0,
     closing: Io.Event = .unset,
@@ -304,7 +307,10 @@ fn serve(self: *Stub, stream: Io.net.Stream) void {
     // An unrouted address gets what the real API gives one, so a test that
     // forgets a route fails as a bad request rather than as a hang.
     const verbatim = if (found) |route| route.verbatim else false;
-    var answer = if (std.mem.eql(u8, path, "/batch") and !verbatim)
+    const too_long = std.mem.eql(u8, path, "/batch") and body.len > (self.batch_body_limit orelse body.len);
+    var answer = if (too_long)
+        Route{ .status = 413, .body = "{\"error\":\"request body too large\"}" }
+    else if (std.mem.eql(u8, path, "/batch") and !verbatim)
         (if (batchAnswer(self, body)) |text| Route.ok(text) else |_| Route{
             .status = 500,
             .body = "{\"error\":\"the stub could not build the batch answer\"}",
