@@ -541,8 +541,11 @@ pub const Transport = struct {
         const authority = std.mem.trimEnd(u8, link[colon + 1 .. end], ":");
         const uri = std.Uri.parseAfterScheme(scheme, authority) catch return false;
         const host = uri.host orelse return false;
+        // The rules a transfer holds it to.
+        var unused: Diagnostics = .{};
+        checkHost(host, &unused) catch return false;
         return switch (host) {
-            .raw, .percent_encoded => |text| text.len > 0 and text.len <= Io.net.HostName.max_len,
+            .raw, .percent_encoded => |text| text.len > 0,
         };
     }
 
@@ -983,6 +986,17 @@ pub fn withoutLogin(url: []const u8) [2][]const u8 {
     const end = std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len;
     const at = std.mem.lastIndexOfScalar(u8, url[start..end], '@') orelse return .{ url, "" };
     return .{ url[0..start], url[start + at + 1 ..] };
+}
+
+/// `url` as a transfer can open it: std refuses an empty port, which RFC 3986
+/// allows, so its colon is taken out, in place.
+pub fn dropEmptyPort(url: []u8) []u8 {
+    const scheme_end = std.mem.indexOf(u8, url, "://") orelse return url;
+    const start = scheme_end + 3;
+    const end = std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len;
+    if (end == start or url[end - 1] != ':') return url;
+    std.mem.copyForwards(u8, url[end - 1 ..], url[end..]);
+    return url[0 .. url.len - 1];
 }
 
 /// Percent-encodes everything outside the unreserved set. An IPv6 literal

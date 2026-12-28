@@ -265,6 +265,7 @@ pub const DatabaseApi = struct {
             .build = options.build,
         });
         defer gpa.free(url);
+        const target = http.dropEmptyPort(url);
 
         const io = self.client.io;
         const timeout = options.timeout orelse self.client.timeout;
@@ -272,7 +273,7 @@ pub const DatabaseApi = struct {
         var remaining = options.retries orelse self.client.retries;
         while (true) {
             diag.reset();
-            const args = .{ transfer, &self.client.transport, gpa, url, diag };
+            const args = .{ transfer, &self.client.transport, gpa, target, diag };
             if (http.bounded(io, timeout, diag, http.Transfer.begin, args)) {
                 return;
             } else |err| {

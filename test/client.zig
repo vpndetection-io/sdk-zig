@@ -2339,10 +2339,11 @@ test "a download link that is no whole http URL is a retried ServerError, holdin
     defer scratch.deinit();
     var wrong: usize = 0;
     for ([_][]const u8{
-        "/storage/file?sig=s3cret",        "storage/file?sig=s3cret",
-        "//127.0.0.1/file?sig=s3cret",     "http://127.0.0.1:99999/file?sig=s3cret",
-        "http://[::1/file?sig=s3cret",     "http:///file?sig=s3cret",
-        "ftp://127.0.0.1/file?sig=s3cret", long_host,
+        "/storage/file?sig=s3cret",                       "storage/file?sig=s3cret",
+        "//127.0.0.1/file?sig=s3cret",                    "http://127.0.0.1:99999/file?sig=s3cret",
+        "http://[::1/file?sig=s3cret",                    "http:///file?sig=s3cret",
+        "ftp://127.0.0.1/file?sig=s3cret",                long_host,
+        "http://bucket..s3.example.test/file?sig=s3cret", "http://" ++ @as([64]u8, @splat('a')) ++ ".test/file?sig=s3cret",
     }) |link| {
         const harness = try Harness.start(gpa);
         defer harness.deinit();
@@ -2440,4 +2441,24 @@ test "a batch entry the answer left out is named only when it is an address" {
         try std.testing.expectEqual(@as(?u16, 200), failure.diagnostics.status);
         try std.testing.expectEqualStrings("the batch answer did not include this address", failure.diagnostics.message());
     }
+}
+
+// An empty port is none. `downloadUrl` hands such a link back, so a transfer has
+// to open it too, and std refuses it as written.
+test "a download link whose port is left empty is opened" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const headers = [_]Route.Header{.{ .name = "Location", .value = "http://no-such-host.invalid:/file?sig=1" }};
+    try harness.stub.route("/api/v1/database/download", .{ .status = 302, .headers = &headers });
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    var diagnostics: vpndetection.Diagnostics = .{};
+    defer diagnostics.deinit();
+
+    // The host names nothing, so the transfer gets as far as looking it up.
+    const got = client.database().downloadBytes("cdn_ip_v1", .csvgz, .{ .diagnostics = &diagnostics });
+
+    try std.testing.expectError(error.Network, got);
+    try std.testing.expect(!std.mem.eql(u8, "InvalidPort", diagnostics.message()));
 }
