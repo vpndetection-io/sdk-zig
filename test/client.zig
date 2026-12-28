@@ -2395,3 +2395,49 @@ test "a download link that is no whole http URL is a retried ServerError, holdin
         try std.testing.expectEqualStrings(link, url);
     }
 }
+
+// A batch sends what it is given, so an entry may be text a visitor wrote: the
+// message for one the answer left out names an address alone, and never a zone,
+// which holds any text.
+test "a batch entry the answer left out is named only when it is an address" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.route("/batch", .{ .body = "{\"results\":{},\"errors\":{}}", .verbatim = true });
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+    const named = [_][2][]const u8{
+        .{ "8.8.8.8", "8.8.8.8" },
+        .{ "2606:4700:4700:0:0:0:0:64", "2606:4700:4700::64" },
+        .{ "::ffff:9.9.9.9", "9.9.9.9" },
+    };
+    const unnamed = [_][]const u8{
+        "forged",
+        "8.8.8.8\nforged",
+        "example.com/forged",
+        "2606:4700:4700::1111%x/forged",
+        "forged " ++ @as([300]u8, @splat('a')),
+    };
+    var ips: [named.len + unnamed.len][]const u8 = undefined;
+    for (named, 0..) |case, i| ips[i] = case[0];
+    @memcpy(ips[named.len..], &unnamed);
+
+    var batch = try client.lookupBatch(&ips, .{});
+    defer batch.deinit();
+
+    var buffer: [128]u8 = undefined;
+    for (named) |case| {
+        const failure = batch.get(case[0]).?.failed;
+        try std.testing.expectEqual(error.ServerError, failure.err);
+        try std.testing.expectEqualStrings(
+            try std.fmt.bufPrint(&buffer, "the batch answer did not include {s}", .{case[1]}),
+            failure.diagnostics.message(),
+        );
+    }
+    for (unnamed) |text| {
+        const failure = batch.get(text).?.failed;
+        try std.testing.expectEqual(error.ServerError, failure.err);
+        try std.testing.expectEqual(@as(?u16, 200), failure.diagnostics.status);
+        try std.testing.expectEqualStrings("the batch answer did not include this address", failure.diagnostics.message());
+    }
+}

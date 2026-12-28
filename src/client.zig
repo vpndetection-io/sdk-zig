@@ -841,9 +841,14 @@ pub const Client = struct {
         }
         var failure: Batch.Failure = .{ .err = error.ServerError };
         failure.diagnostics.status = 200;
+        // A batch sends what it is given, which a visitor may have written, so
+        // only an address is named, and no zoned one: a zone holds any text.
+        const named = bogon.isAddress(ip) and std.mem.indexOfScalar(u8, ip, '%') == null;
         var text: [Diagnostics.max_message_len]u8 = undefined;
-        const message = std.fmt.bufPrint(&text, "the batch answer did not include {s}", .{ip}) catch &text;
-        failure.diagnostics.setMessage(message);
+        failure.diagnostics.setMessage(if (named)
+            std.fmt.bufPrint(&text, "the batch answer did not include {s}", .{ip}) catch unreachable
+        else
+            "the batch answer did not include this address");
         self.landEntry(work, index, .{ .failed = .{ .err = failure.err, .diagnostics = failure.diagnostics } });
         return .{ .failed = failure };
     }
