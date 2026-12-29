@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.4.2 - 2026-12-29
+
+### Fixes
+
+- Refuse a base URL with a bare @ past its host, which can send the key away ([`f4a3367`](https://github.com/vpndetection-io/sdk-zig/commit/f4a3367bd28278be9e2d0405486a1f708aeb75e1))
+- Refuse a raw @ in a base URL's password where it would move the host ([`490d5a8`](https://github.com/vpndetection-io/sdk-zig/commit/490d5a8521d3094028f351263243bf7fa8140098))
+
 ## 5.4.1 - 2026-12-28
 
 ### Fixes
