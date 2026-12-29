@@ -267,6 +267,56 @@ test "a bogon is answered locally, with the ip it was passed as" {
     try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
+// The corpus's, and more: an `@` anywhere past the host, and the hosts std's
+// resolver ends the process on, with one past them.
+test "a base url with an @ past its host is refused, and any other login kept" {
+    const gpa = std.testing.allocator;
+    const data = try corpus.load(gpa);
+    defer data.deinit();
+    const section = data.value.baseUrlLogin;
+    try std.testing.expect(section.refused.len > 0 and section.accepted.len > 0);
+    var threaded: std.Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+
+    const refused = [_][]const u8{
+        "https://proxy.example.test/v1/@edge",
+        "https://proxy.example.test/@",
+        "https://proxy.example.test?user=a@b",
+        "https://proxy.example.test#a@b",
+        "https://alice:123/456\r\n@api.vpndetection.io",
+        "https://alice:p@ss/word@api.vpndetection.io",
+        "http://[a..b]/@x",
+        "http://[" ++ @as([300]u8, @splat('a')) ++ "]?@x",
+        "http://api%00.example.invalid#@x",
+    };
+    var wrong: usize = 0;
+    for ([_][]const []const u8{ section.refused, &refused }) |list| {
+        for (list) |base_url| {
+            var client = vpndetection.Client.init(gpa, threaded.io(), .{ .base_url = base_url }) catch |err| {
+                try std.testing.expectEqual(error.InvalidBaseUrl, err);
+                continue;
+            };
+            client.deinit();
+            std.debug.print("built a client for {s}\n", .{base_url});
+            wrong += 1;
+        }
+    }
+    try std.testing.expectEqual(0, wrong);
+
+    const kept = [_][]const u8{
+        "https://alice:123%2F456@api.vpndetection.io",
+        "https://user:pass@proxy.example.test/v1",
+        "https://user@proxy.example.test:8443",
+    };
+    for ([_][]const []const u8{ section.accepted, &kept }) |list| {
+        for (list) |base_url| {
+            errdefer std.debug.print("refused {s}\n", .{base_url});
+            var client = try vpndetection.Client.init(gpa, threaded.io(), .{ .base_url = base_url });
+            client.deinit();
+        }
+    }
+}
+
 // The address is a path of its own on the API, so a few words are other calls.
 test "text that is no address is refused with nothing sent" {
     const gpa = std.testing.allocator;

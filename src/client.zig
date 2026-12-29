@@ -47,6 +47,10 @@ pub const Options = struct {
     /// quota resets. A paid plan answers more fields. A batch needs a key on a
     /// paid plan.
     api_key: ?[]const u8 = null,
+    /// Where the API is. `init` refuses an `@` anywhere past the host: a `/`, `?`
+    /// or `#` written as it is in a login's password ends the host early, and the
+    /// key would go to the host the user name spells. In a password write them as
+    /// `%2F`, `%3F` and `%23`, and an `@` in a path as `%40`.
     base_url: []const u8 = default_base_url,
     /// Null disables caching, so every lookup of a non-bogon address is served.
     cache: ?CacheOptions = .{},
@@ -162,7 +166,7 @@ pub const Client = struct {
 
         const base_url = std.mem.trimEnd(u8, options.base_url, "/");
         const uri = std.Uri.parse(base_url) catch return error.InvalidBaseUrl;
-        if (uri.host == null) {
+        if (uri.host == null or hasAtPastHost(uri)) {
             return error.InvalidBaseUrl;
         }
 
@@ -1174,6 +1178,15 @@ fn member(value: std.json.Value, name: []const u8) ?std.json.ObjectMap {
     }
     const found = value.object.get(name) orelse return null;
     return if (found == .object) found.object else null;
+}
+
+/// Read from std's own split of the URL, so it judges what a request would send.
+fn hasAtPastHost(uri: std.Uri) bool {
+    for ([_]?std.Uri.Component{ uri.path, uri.query, uri.fragment }) |component| {
+        const part = component orelse continue;
+        if (std.mem.indexOfScalar(u8, part.percent_encoded, '@') != null) return true;
+    }
+    return false;
 }
 
 /// A per-entry failure inside a successful batch: the status the single lookup

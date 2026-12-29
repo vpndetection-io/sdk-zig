@@ -2127,6 +2127,37 @@ test "a login in the base URL is not in the link for a browser, and breaks no ca
     try std.testing.expectEqualStrings("", harness.stub.seen()[0].authorization);
 }
 
+// A `/`, `?` or `#` written as it is in a password ends the host early, so
+// `user:12/34@host` names the host `user`, and the key went there. The stub stands
+// for that host.
+test "a password that cuts the host short sends the key nowhere" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    var buffer: [64]u8 = undefined;
+    const named = harness.stub.baseUrl(&buffer);
+    for ([_][]const u8{ "/34@api.example.test", "/@api.example.test", "?34@api.example.test", "#34@api.example.test" }) |rest| {
+        const base_url = try std.mem.concat(gpa, u8, &.{ named, rest });
+        defer gpa.free(base_url);
+        var client = vpndetection.Client.init(gpa, harness.io(), .{
+            .api_key = "mk_test_s3cretkey",
+            .base_url = base_url,
+            .retries = 0,
+        }) catch |err| {
+            try std.testing.expectEqual(error.InvalidBaseUrl, err);
+            continue;
+        };
+        defer client.deinit();
+        if (client.lookup("1.1.1.1")) |answer| answer.deinit() else |_| {}
+        for (harness.stub.seen()) |call| {
+            std.debug.print("{s}: {s} carried \"{s}\"\n", .{ rest, call.path, call.authorization });
+        }
+        return error.TestUnexpectedResult;
+    }
+    try std.testing.expectEqual(0, harness.stub.callCount());
+}
+
 /// Zig 0.17's parser refuses some hosts itself, as `InvalidHostName`, before
 /// the client's own check of them.
 fn expectRefusedHost(want: []const u8, got: []const u8) !void {
