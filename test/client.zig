@@ -2158,6 +2158,28 @@ test "a password that cuts the host short sends the key nowhere" {
     try std.testing.expectEqual(0, harness.stub.callCount());
 }
 
+// Zig 0.16 splits a login at its first `@` and reads the rest as the host, or, past
+// a `]`, drops it and asks [::1]. 0.17 splits at the last, where both logins work.
+test "a second @ in a login is refused, or the login ends at the last" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    var buffer: [64]u8 = undefined;
+    const host = harness.stub.baseUrl(&buffer)["http://".len..];
+    for ([_][]const u8{ "alice:p@ss@", "alice:p@[::1]x@" }) |login| {
+        errdefer std.debug.print("{s}\n", .{login});
+        const base_url = try std.mem.concat(gpa, u8, &.{ "http://", login, host });
+        defer gpa.free(base_url);
+        var client = vpndetection.Client.init(gpa, harness.io(), .{ .base_url = base_url, .retries = 0 }) catch |err| {
+            try std.testing.expectEqual(error.InvalidBaseUrl, err);
+            continue;
+        };
+        defer client.deinit();
+        (try client.lookup("1.1.1.1")).deinit();
+    }
+}
+
 /// Zig 0.17's parser refuses some hosts itself, as `InvalidHostName`, before
 /// the client's own check of them.
 fn expectRefusedHost(want: []const u8, got: []const u8) !void {
