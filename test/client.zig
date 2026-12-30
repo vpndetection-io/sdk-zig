@@ -2626,3 +2626,61 @@ test "a name /etc/hosts holds is not refused for a search domain" {
         try std.testing.expectEqual(case.refused, std.mem.eql(u8, message, diagnostics.message()));
     }
 }
+
+// std's parser panics on a zone past 255 bytes, which a percent-encoded one in a
+// download link reaches within a host name's limits.
+test "a download link with a long IPv6 zone fails as Network" {
+    const gpa = std.testing.allocator;
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const link = comptime blk: {
+        var text: []const u8 = "http://[fe80::1";
+        for (0..50) |_| text = text ++ "%61";
+        text = text ++ ".";
+        for (0..60) |_| text = text ++ "%61";
+        break :blk text ++ "]/file";
+    };
+    const headers = [_]Route.Header{.{ .name = "Location", .value = link }};
+    try harness.stub.route("/api/v1/database/download", .{ .status = 302, .headers = &headers });
+    var client = try harness.client(.{ .retries = 0 });
+    defer client.deinit();
+
+    // Zig 0.17's parser refuses such a link itself, as it is handed back.
+    if (client.database().downloadBytes("cdn_ip_v1", .csvgz, .{})) |bytes| {
+        gpa.free(bytes);
+        return error.TestExpectedError;
+    } else |err| try std.testing.expect(err == error.Network or err == error.ServerError);
+}
+
+// std hands its resolver the brackets too, which names no host, so an IPv6
+// address never connected.
+test "a base URL and a download link with an IPv6 address connect" {
+    const gpa = std.testing.allocator;
+    const harness = Harness.startOn(gpa, .{ .ip6 = .loopback(0) }) catch |err| switch (err) {
+        error.AddressUnavailable, error.AddressFamilyUnsupported => return error.SkipZigTest,
+        else => return err,
+    };
+    defer harness.deinit();
+    try harness.stub.routeLookup("1.1.1.1");
+    try harness.stub.routeLookup("9.9.9.9");
+    try harness.stub.route("/.well-known/oauth-authorization-server", .{ .status = 500 });
+    try routeDownload(harness, .ok("file"));
+    var client = try harness.client(.{ .api_key = "mk_test_1234", .retries = 0 });
+    defer client.deinit();
+
+    (try client.lookup("1.1.1.1")).deinit();
+    var batch = try client.lookupBatch(&.{"9.9.9.9"}, .{});
+    batch.deinit();
+    try std.testing.expectError(error.ServerError, client.oauth().metadata(.{}));
+    const bytes = try client.database().downloadBytes("cdn_ip_v1", .csvgz, .{});
+    defer gpa.free(bytes);
+    try std.testing.expectEqualStrings("file", bytes);
+
+    var buffer: [64]u8 = undefined;
+    const host = harness.stub.baseUrl(&buffer)["http://".len..];
+    try std.testing.expect(std.mem.startsWith(u8, host, "[::1]:"));
+    const calls = harness.stub.seen();
+    try std.testing.expectEqual(5, calls.len);
+    for (calls) |call| try std.testing.expectEqualStrings(host, call.header("host").?);
+
+}

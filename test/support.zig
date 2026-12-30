@@ -104,11 +104,10 @@ pub const Stub = struct {
     drop_idle: Io.Event = .unset,
     dropped: Io.Event = .unset,
 
-    /// Binds an ephemeral port on the loopback and starts serving.
-    pub fn start(gpa: Allocator, io: Io) !*Stub {
+    /// Binds `address`, an ephemeral port on a loopback, and starts serving.
+    pub fn start(gpa: Allocator, io: Io, address: Io.net.IpAddress) !*Stub {
         const self = try gpa.create(Stub);
         errdefer gpa.destroy(self);
-        var address: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
         const server = try address.listen(io, .{});
         self.* = .{
             .gpa = gpa,
@@ -144,7 +143,11 @@ pub const Stub = struct {
     }
 
     pub fn baseUrl(self: *Stub, buffer: []u8) []const u8 {
-        return std.fmt.bufPrint(buffer, "http://127.0.0.1:{d}", .{self.port}) catch unreachable;
+        const host = switch (self.server.socket.address) {
+            .ip4 => "127.0.0.1",
+            .ip6 => "[::1]",
+        };
+        return std.fmt.bufPrint(buffer, "http://{s}:{d}", .{ host, self.port }) catch unreachable;
     }
 
     pub fn route(self: *Stub, path: []const u8, value: Route) !void {
@@ -581,6 +584,10 @@ pub const Harness = struct {
     /// the peak-in-flight measurements need requests to genuinely overlap and a
     /// two-core runner would otherwise serialize them.
     pub fn start(gpa: Allocator) !*Harness {
+        return startOn(gpa, .{ .ip4 = .loopback(0) });
+    }
+
+    pub fn startOn(gpa: Allocator, address: Io.net.IpAddress) !*Harness {
         const self = try gpa.create(Harness);
         errdefer gpa.destroy(self);
         self.* = .{
@@ -588,7 +595,8 @@ pub const Harness = struct {
             .threaded = .init(gpa, .{ .async_limit = .limited(32) }),
             .stub = undefined,
         };
-        self.stub = try Stub.start(gpa, self.threaded.io());
+        errdefer self.threaded.deinit();
+        self.stub = try Stub.start(gpa, self.threaded.io(), address);
         return self;
     }
 
