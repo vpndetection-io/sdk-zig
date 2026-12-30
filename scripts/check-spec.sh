@@ -7,9 +7,11 @@
 # optionality changed. Run it after scripts/download-spec.sh, and edit the file it
 # names until it passes.
 #
-# Every schema an answer is read into is checked, the lookup's, the databases',
-# the entitlement's and OAuth's: a member nobody declares is dropped with every
-# test green. A new one is added to PAIRS below.
+# Every schema an answer this client reads refers to, however deeply, is checked
+# against the struct PAIRS names for it, or is named in EXCEPTIONS with why no
+# struct holds it. One in neither fails: a member nobody declares is dropped with
+# every test green. The account operations under /api/v1/iam/ are deliberately
+# left out, since this client calls none of them.
 #
 # Optionality is read the way the model spells it: a Zig field with a default is
 # optional, one without is required, and a nullable property has to be an
@@ -55,6 +57,69 @@ for schema in ("Entitlement", "EntitlementApikey", "EntitlementPlan", "Entitleme
     PAIRS[schema] = (schema, "src/entitlement.zig")
 for schema in ("OauthMetadata", "DeviceAuthorization", "ClientRegistration"):
     PAIRS[schema] = (schema, "src/oauth.zig")
+
+# Reached from an answer and held by no struct, each for the reason given.
+EXCEPTIONS = {
+    "DatabaseFormat": "a response enum, read as a string",
+    "Standing": "a response enum, read as a string",
+    "BatchLookupResponse": "read as its two maps, each entry by hand (src/client.zig)",
+    "BatchLookupError": "a batch entry's failure, read by hand (src/client.zig)",
+}
+
+# The answers the client reads are the 2xx responses of every path but these.
+SKIPPED_PATHS = ("/api/v1/iam/",)
+
+
+# The lines of each component in `section` (schemas, responses), by name.
+def components(lines, section):
+    found, inside, name = {}, False, None
+    for line in lines:
+        if re.match(rf"^  {section}:", line):
+            inside = True
+            continue
+        if inside and re.match(r"^  \S", line):
+            inside = False
+        if not inside:
+            continue
+        top = re.match(r"^    ([A-Za-z0-9_]+):", line)
+        if top:
+            name = top.group(1)
+            found[name] = []
+        elif name:
+            found[name].append(line)
+    return found
+
+
+# Every schema the 2xx responses refer to, directly or through other schemas.
+def answered_schemas(lines):
+    shared = {section: components(lines, section) for section in ("schemas", "responses")}
+    queue, inside, path, status = [], False, "", ""
+    for line in lines:
+        if re.match(r"^[a-z]", line):
+            inside = line.startswith("paths:")
+            continue
+        if not inside:
+            continue
+        if re.match(r"^  \S", line):
+            path, status = line.strip().rstrip(":"), ""
+            continue
+        code = re.match(r"^        '?(\d{3}|default)'?:", line)
+        if code:
+            status = code.group(1)
+        elif re.match(r"^      \S", line):
+            status = ""
+        if status.startswith("2") and not path.startswith(SKIPPED_PATHS):
+            queue += re.findall(r"#/components/(schemas|responses)/([A-Za-z0-9_]+)", line)
+    reached = []
+    while queue:
+        section, name = queue.pop(0)
+        if (section, name) in reached:
+            continue
+        reached.append((section, name))
+        for line in shared[section].get(name, []):
+            queue += re.findall(r"#/components/(schemas|responses)/([A-Za-z0-9_]+)", line)
+    return [name for section, name in reached if section == "schemas"]
+
 
 def spec_members(lines, schema):
     members, required, nullable = set(), set(), set()
@@ -141,6 +206,14 @@ for schema in PAIRS:
     for name, kind in spec_members(spec, schema):
         spec_kinds[(schema, name)] = kind
 failed = False
+answered = answered_schemas([line.rstrip("\n") for line in spec])
+if not answered:
+    print(f"  FAIL no answer found in {spec_path}", file=sys.stderr)
+    failed = True
+for schema in answered:
+    if schema not in PAIRS and schema not in EXCEPTIONS:
+        print(f"  FAIL {schema}: an answer holds it, and PAIRS and EXCEPTIONS do not name it", file=sys.stderr)
+        failed = True
 for schema, (struct, model_path) in PAIRS.items():
     if model_path not in models:
         models[model_path] = open(model_path).readlines()
