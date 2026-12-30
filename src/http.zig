@@ -740,7 +740,9 @@ pub const Transport = struct {
     /// Whether std answers `name` before it reaches a search domain.
     fn resolvedLocally(io: Io, name: []const u8) bool {
         const bare = if (std.mem.endsWith(u8, name, ".")) name[0 .. name.len - 1] else name;
-        if (std.mem.eql(u8, bare, "localhost") or std.mem.endsWith(u8, bare, ".localhost")) return true;
+        if (std.mem.eql(u8, bare, "localhost")) return true;
+        // Before 0.17, std takes no `.localhost` subdomain for a local name.
+        if (!before_0_17 and std.mem.endsWith(u8, bare, ".localhost")) return true;
         var line: [512]u8 = undefined;
         const hosts = openForLookup(io, "/etc/hosts") orelse return false;
         defer hosts.close(io);

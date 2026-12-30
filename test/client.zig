@@ -2659,6 +2659,37 @@ test "a name /etc/hosts holds is not refused for a search domain" {
     }
 }
 
+// Before 0.17 std searches for a `.localhost` subdomain like any other name, so
+// one it cannot take has to be refused. `localhost` itself never is.
+test "a .localhost name is refused for a search domain only where std searches for it" {
+    const builtin = @import("builtin");
+    if (builtin.os.tag != .linux) return error.SkipZigTest;
+    const searched = builtin.zig_version.order(.{ .major = 0, .minor = 17, .patch = 0 }) == .lt;
+    const gpa = std.testing.allocator;
+    var threaded: Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    const message = "the resolver cannot take the host name with the search domains of /etc/resolv.conf";
+
+    var scratch = support.Scratch.start();
+    defer scratch.deinit();
+    try scratch.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "resolv.conf", .data = "search .local\noptions ndots:5\n" });
+    const io = ResolvConfAt.install(threaded.io(), scratch.path("resolv.conf"));
+    const Local = struct { base_url: []const u8, refused: bool };
+    for ([_]Local{
+        .{ .base_url = "http://api.localhost:1", .refused = searched },
+        .{ .base_url = "http://localhost:1", .refused = false },
+    }) |case| {
+        errdefer std.debug.print("{s}\n", .{case.base_url});
+        var client = try vpndetection.Client.init(gpa, io, .{ .base_url = case.base_url, .retries = 0 });
+        defer client.deinit();
+        var diagnostics: vpndetection.Diagnostics = .{};
+        defer diagnostics.deinit();
+        // Nothing listens on port 1, so a lookup let through fails too.
+        try std.testing.expectError(error.Network, client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnostics }));
+        try std.testing.expectEqual(case.refused, std.mem.eql(u8, message, diagnostics.message()));
+    }
+}
+
 // std's parser panics on a zone past 255 bytes, which a percent-encoded one in a
 // download link reaches within a host name's limits.
 test "a download link with a long IPv6 zone fails as Network" {
