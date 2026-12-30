@@ -668,7 +668,11 @@ pub const Transport = struct {
     /// `url` parsed. A host name the resolver cannot take is refused here, since
     /// std asserts on one rather than failing, which ends the process.
     fn parseUrl(self: *const Transport, url: []const u8, diag: *Diagnostics) errors.Error!std.Uri {
-        const uri = std.Uri.parse(url) catch |err| return fail(diag, err);
+        var uri = std.Uri.parse(url) catch |err| return fail(diag, err);
+        // A scheme is case-insensitive, and std's client takes only the lower-case one.
+        for ([_][]const u8{ "http", "https" }) |scheme| {
+            if (std.ascii.eqlIgnoreCase(uri.scheme, scheme)) uri.scheme = scheme;
+        }
         if (uri.host) |host| {
             try checkHost(host, diag);
             if (plainIpv6(uri) == null) try checkSearch(self.http.io, host, diag);
