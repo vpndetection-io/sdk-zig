@@ -2,6 +2,15 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 4.3.2 are described by their release commits.
 
+## 5.4.3 - 2026-12-30
+
+### Fixes
+
+- Fail a host name a search domain cannot take as `error.Network`, not a crash ([`233e5eb`](https://github.com/vpndetection-io/sdk-zig/commit/233e5ebb8d2a1a65f17ce7dfd30dc08c304c70b4))
+- Connect to an IPv6 address in an http base URL or download link ([`ecb3d32`](https://github.com/vpndetection-io/sdk-zig/commit/ecb3d32208f1682e76022c42bc72ae6c4697e003))
+- Take an upper-case HTTPS:// in a base URL or a download link ([`d23e155`](https://github.com/vpndetection-io/sdk-zig/commit/d23e1558b8687a4f2465b5f07185ed7112bb396d))
+- Refuse a download link whose port ends in two colons ([`6179be8`](https://github.com/vpndetection-io/sdk-zig/commit/6179be8e367d196c26fdcd2f4287f2f71a32570d))
+
 ## 5.4.2 - 2026-12-29
 
 ### Fixes
