@@ -2518,3 +2518,111 @@ test "a download link whose port is left empty is opened" {
     try std.testing.expectError(error.Network, got);
     try std.testing.expect(!std.mem.eql(u8, "InvalidPort", diagnostics.message()));
 }
+
+/// The real `Io`, except that /etc/resolv.conf is read from `path`, and
+/// /etc/hosts from `hosts` where one is set. std's own resolver still reads the
+/// machine's, so only the client's check sees these. Global state, since a vtable
+/// function receives only the real `Io`'s userdata.
+const ResolvConfAt = struct {
+    var vtable: Io.VTable = undefined;
+    var open: *const fn (?*anyopaque, Io.Dir, []const u8, Io.Dir.OpenFileOptions) Io.File.OpenError!Io.File = undefined;
+    var path: []const u8 = undefined;
+    var hosts: ?[]const u8 = null;
+
+    fn install(real: Io, at: []const u8) Io {
+        hosts = null;
+        vtable = real.vtable.*;
+        open = vtable.dirOpenFile;
+        vtable.dirOpenFile = dirOpenFile;
+        path = at;
+        return .{ .userdata = real.userdata, .vtable = &vtable };
+    }
+
+    fn dirOpenFile(userdata: ?*anyopaque, dir: Io.Dir, sub_path: []const u8, options: Io.Dir.OpenFileOptions) Io.File.OpenError!Io.File {
+        if (std.mem.eql(u8, sub_path, "/etc/resolv.conf")) return open(userdata, .cwd(), path, options);
+        if (std.mem.eql(u8, sub_path, "/etc/hosts")) if (hosts) |file| return open(userdata, .cwd(), file, options);
+        return open(userdata, dir, sub_path, options);
+    }
+};
+
+// std asks for a name with fewer dots than `ndots` under each search domain
+// first, and asserts on the two together past 253 bytes, which ended the
+// process. Kubernetes pods have such domains and `ndots:5`.
+test "a host name too long for a search domain fails as Network, from the base URL and a download link" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const label = @as([63]u8, @splat('a')) ++ ".";
+    // 228 bytes: with the domain below and the dot between, 254.
+    const host = label ++ label ++ label ++ @as([28]u8, @splat('b')) ++ ".invalid";
+    const message = "the resolver cannot take the host name with the search domains of /etc/resolv.conf";
+
+    var scratch = support.Scratch.start();
+    defer scratch.deinit();
+    try scratch.tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "resolv.conf",
+        .data = "nameserver 127.0.0.1\nsearch a-pod.search.example.test\noptions ndots:5\n",
+    });
+
+    const harness = try Harness.start(gpa);
+    defer harness.deinit();
+    const headers = [_]Route.Header{.{ .name = "Location", .value = "http://" ++ host ++ "/file?sig=s3cret" }};
+    try harness.stub.route("/api/v1/database/download", .{ .status = 302, .headers = &headers });
+    const io = ResolvConfAt.install(harness.io(), scratch.path("resolv.conf"));
+    var diagnostics: vpndetection.Diagnostics = .{};
+    defer diagnostics.deinit();
+    const options: vpndetection.CallOptions = .{ .diagnostics = &diagnostics };
+
+    var far = try vpndetection.Client.init(gpa, io, .{ .base_url = "http://" ++ host, .retries = 0 });
+    defer far.deinit();
+    try std.testing.expectError(error.Network, far.lookupWith("1.1.1.1", options));
+    try std.testing.expectEqualStrings(message, diagnostics.message());
+    var batch = try far.lookupBatch(&.{"1.1.1.1"}, .{});
+    defer batch.deinit();
+    try std.testing.expectEqualStrings(message, batch.get("1.1.1.1").?.failed.diagnostics.message());
+    try std.testing.expectError(error.Network, far.oauth().revoke("id", "token", .{ .diagnostics = &diagnostics }));
+    try std.testing.expectEqualStrings(message, diagnostics.message());
+
+    var buffer: [64]u8 = undefined;
+    var near = try vpndetection.Client.init(gpa, io, .{ .base_url = harness.stub.baseUrl(&buffer), .retries = 0 });
+    defer near.deinit();
+    const link = try near.database().downloadUrl("cdn_ip_v1", .csvgz, options);
+    defer gpa.free(link);
+    try std.testing.expectError(error.Network, near.database().downloadBytes("cdn_ip_v1", .csvgz, options));
+    try std.testing.expectEqualStrings(message, diagnostics.message());
+}
+
+// std answers a name /etc/hosts holds before any search, reading past a line its
+// buffer cannot hold, and only where the line starts with an address.
+test "a name /etc/hosts holds is not refused for a search domain" {
+    if (@import("builtin").os.tag != .linux) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    var threaded: Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    const message = "the resolver cannot take the host name with the search domains of /etc/resolv.conf";
+
+    var scratch = support.Scratch.start();
+    defer scratch.deinit();
+    var other = support.Scratch.start();
+    defer other.deinit();
+    // A search domain with an empty label, which no short name can be asked under.
+    try scratch.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "resolv.conf", .data = "search .local\noptions ndots:5\n" });
+    const HostsCase = struct { hosts: []const u8, refused: bool };
+    for ([_]HostsCase{
+        .{ .hosts = "127.0.0.1 api.hosts-test.invalid\n", .refused = false },
+        .{ .hosts = "127.0.0.1 " ++ @as([600]u8, @splat('x')) ++ "\n::1 api.hosts-test.invalid\n", .refused = false },
+        .{ .hosts = "not-an-address api.hosts-test.invalid\n", .refused = true },
+        .{ .hosts = "127.0.0.1 another.hosts-test.invalid\n", .refused = true },
+    }) |case| {
+        errdefer std.debug.print("{s}\n", .{case.hosts});
+        try other.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "hosts", .data = case.hosts });
+        const io = ResolvConfAt.install(threaded.io(), scratch.path("resolv.conf"));
+        ResolvConfAt.hosts = other.path("hosts");
+        var client = try vpndetection.Client.init(gpa, io, .{ .base_url = "http://api.hosts-test.invalid", .retries = 0 });
+        defer client.deinit();
+        var diagnostics: vpndetection.Diagnostics = .{};
+        defer diagnostics.deinit();
+        // The machine's own files don't hold the name, so a lookup let through fails too.
+        try std.testing.expectError(error.Network, client.lookupWith("1.1.1.1", .{ .diagnostics = &diagnostics }));
+        try std.testing.expectEqual(case.refused, std.mem.eql(u8, message, diagnostics.message()));
+    }
+}
