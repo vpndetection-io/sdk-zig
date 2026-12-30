@@ -539,7 +539,8 @@ pub const Transport = struct {
         // The authority alone is parsed, less an empty port, which RFC 3986
         // allows and std refuses. Nothing past it can fail to parse.
         const end = std.mem.indexOfAnyPos(u8, link, colon + 3, "/?#") orelse link.len;
-        const authority = std.mem.trimEnd(u8, link[colon + 1 .. end], ":");
+        var authority = link[colon + 1 .. end];
+        if (std.mem.endsWith(u8, authority, ":")) authority = authority[0 .. authority.len - 1];
         const uri = std.Uri.parseAfterScheme(scheme, authority) catch return false;
         const host = uri.host orelse return false;
         // The rules a transfer holds it to.

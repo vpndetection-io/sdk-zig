@@ -2400,6 +2400,7 @@ test "a download link that is no whole http URL is a retried ServerError, holdin
         "http://[::1/file?sig=s3cret",                    "http:///file?sig=s3cret",
         "ftp://127.0.0.1/file?sig=s3cret",                long_host,
         "http://bucket..s3.example.test/file?sig=s3cret", "http://" ++ @as([64]u8, @splat('a')) ++ ".test/file?sig=s3cret",
+        "http://127.0.0.1::/file?sig=s3cret",
     }) |link| {
         const harness = try Harness.start(gpa);
         defer harness.deinit();
